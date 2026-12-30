@@ -1,0 +1,16 @@
+{
+  "name": "Comic Panels",
+  "desc": "Draws, splits, merges and moves comic panels on a note page. Tap Comic panels in the toolbar to start.",
+  "iconPath": "assets/icon@3x.png",
+  "versionName": "1.0.0",
+  "versionCode": "60",
+  "pluginID": "xmav25mqxic0dhob",
+  "pluginKey": "ComicPanels",
+  "jsMainPath": "index",
+  "author": "Edwin Dankert",
+  "uses-permissions": [
+    "plugin.permission.FILE:READ",
+    "plugin.permission.FILE:WRITE",
+    "plugin.permission.FILE:DELETE"
+  ]
+}
