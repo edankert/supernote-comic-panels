@@ -6,7 +6,7 @@
  * so these are seeds whose plans still take panels over.
  */
 import {checkSpotPanels} from '../src/spots';
-import {firstDifference} from '../testing/bothWays';
+import {firstDifference} from '../testing/firstDifference';
 import {checkSeed} from '../testing/randomPlans';
 import {inParts} from '../testing/inParts';
 

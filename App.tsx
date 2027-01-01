@@ -111,6 +111,7 @@ import {
   takenMessage,
   NOTHING_TICKED_MESSAGE,
   HIDDEN_TEMPLATE_MESSAGE,
+  GAPS_STAY_MESSAGE,
   templateHidden,
   NO_PICK,
   NO_PANEL_ON_PAGE_MESSAGE,
@@ -1687,10 +1688,12 @@ function Screens(): React.JSX.Element {
     const at = held;
     const done = timePlan(() => changeSetting(plan, idsRef.current, at, change, options));
     if (done.plan === plan) {
+      // A pick that found no gap it can change still counts for new lines.
+      if (done.message === '' || done.message === GAPS_STAY_MESSAGE) {
+        kept();
+      }
       if (done.message !== '') {
         setMessage(done.message);
-      } else {
-        kept();
       }
       return;
     }

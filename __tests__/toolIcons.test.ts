@@ -1,4 +1,4 @@
-/** TASK-0098, TASK-0111: the toolbar has one button for each tool, in the rows the owner chose, and no two pictures are the same file. */
+/** TASK-0098, TASK-0111: the toolbar has one button for each tool, in the decided rows, and no two pictures are the same file. */
 import {TOOL_GROUPS, TOOL_NAMES, TOOL_SIZE} from '../src/ToolBar';
 import type {ToolName} from '../src/toolIcons';
 import {picturesFor} from '../src/toolPictures';

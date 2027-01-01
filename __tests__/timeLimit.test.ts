@@ -29,7 +29,7 @@ function printed(seconds: number, files: ReturnType<typeof file>[], choices: obj
   }
 }
 
-it('keeps the limits the owner chose', () => {
+it('keeps the decided limits', () => {
   expect(LIMITS).toEqual({run: 60, file: 20, bothWays: 180});
 });
 

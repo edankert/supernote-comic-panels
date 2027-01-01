@@ -4,10 +4,10 @@
  * @format
  */
 import {panelsToDraw} from '../src/pagePlan';
-import {changeHeld, heldAt} from '../src/outlineHeld';
+import {changeHeld, heldAt, heldLines} from '../src/outlineHeld';
 import {addLine, addRequest, emptyPlan, planNow, pressed, pressWay, selectionAfter, undoPress, type OutlinePlan, type OutlineStore} from '../src/outlinePlan';
 import {changeSetting, settingsShown} from '../src/outlineSettings';
-import {BORDER_NOT_HELD_MESSAGE, GAP_TOO_NARROW_MESSAGE, MOVE_NOT_ALONE_MESSAGE, moveTooNarrowLine} from '../src/plan';
+import {BORDER_NOT_HELD_MESSAGE, GAPS_STAY_MESSAGE, GAP_TOO_NARROW_MESSAGE, MOVE_NOT_ALONE_MESSAGE, moveTooNarrowLine} from '../src/plan';
 import type {Outline} from '../src/outlineShape';
 import {MIN_PANEL_PX} from '../src/edits';
 import {areaIn} from '../src/outlineChange';
@@ -151,6 +151,126 @@ test('a place without its borders: as for a held line, one in a row follows and 
   expect(pick(page, ['p0'], 'sideBySide', 40).plan).toBe(page);
 });
 
+// TASK-0220.
+
+/** The panels' widths from left to right of a planned row. */
+const widths = (plan: OutlinePlan) => planNow(plan).panels.map(o => Math.round(o.corners[1].x - o.corners[0].x));
+
+/** Borders of 6 and 9 px: one lies on whole pixels, the other half a pixel off. */
+const unlike = () => on(box('a', 80, 80, 340, 600), box('b', 360, 80, 620, 600, border(9)));
+
+test('− and + reach the next whole number between borders of an even and an odd width', () => {
+  let plan = pick(unlike(), ['a', 'b'], 'sideBySide', 48).plan;
+  const seen = [shown(plan, ['a']).sideBySide as number];
+  for (const by of [-1, -1, -1, -1, 1, 1, 1, 1]) {
+    plan = pick(plan, ['a', 'b'], 'sideBySide', (shown(plan, ['a']).sideBySide as number) + by).plan;
+    seen.push(shown(plan, ['a']).sideBySide as number);
+  }
+  expect(seen).toEqual([48, 47, 46, 45, 44, 45, 46, 47, 48]);
+});
+
+test('a pick of the number that is there adds no step', () => {
+  const plan = unlike();
+  const first = pick(plan, ['a', 'b'], 'sideBySide', 24).plan;
+  expect(pick(first, ['a', 'b'], 'sideBySide', 24).plan).toBe(first);
+  // A gap read half a pixel short of the number the row shows.
+  const read = on(box('a', 80, 80, 340, 600), box('b', 363.5, 80, 620, 600, border(9)));
+  expect(shown(read, ['a']).sideBySide).toBe(24);
+  expect(pick(read, ['a'], 'sideBySide', 24).plan).toBe(read);
+});
+
+test('all picked after a part pick gives the page of one pick of all', () => {
+  const empty = emptyPlan(pageWith([areaIn({size: {width: 1400, height: 900}, margin: pageWith([]).margin})]));
+  const out = pressWay(empty, ['area'], {kind: 'grid', across: 5, down: 1}, options);
+  const [plan, ids] = [out.plan, out.made];
+  for (const [part, all] of [[40, 96], [96, 12], [40, 41]]) {
+    const direct = pick(plan, ids, 'sideBySide', all).plan;
+    const two = pick(pick(pick(plan, [ids[0]], 'sideBySide', part).plan, [ids[4]], 'sideBySide', part).plan, ids, 'sideBySide', all);
+    expect([two.message, shapes(two.plan)]).toEqual(['', shapes(direct)]);
+    // With nothing selected every planned line changes, so the same.
+    const none = pick(pick(plan, [ids[0]], 'sideBySide', part).plan, [], 'sideBySide', all).plan;
+    expect(widths(none)).toEqual(widths(direct));
+  }
+  // The number the page had before: the part pick is gone.
+  const back = pick(pick(plan, [ids[0]], 'sideBySide', 40).plan, ids, 'sideBySide', 20).plan;
+  expect([back.steps.length, shapes(back)]).toEqual([1, shapes(plan)]);
+});
+
+/** Two rows whose cuts lie 40 px apart: neither border ends level, both together do. */
+const stepped = () => on(box('a', 80, 80, 250, 300), box('b', 310, 80, 620, 300), box('c', 80, 320, 290, 600), box('d', 330, 320, 620, 600));
+
+test('a border that cannot move without the one beside it refuses the pick', () => {
+  const plan = stepped();
+  expect(pick(plan, ['a'], 'stacked', 40)).toMatchObject({plan, message: MOVE_NOT_ALONE_MESSAGE});
+  // With a panel of each selected, both move as one.
+  const both = pick(plan, ['a', 'b'], 'stacked', 40);
+  expect([both.message, planNow(both.plan).panels.map(o => o.corners[0].y)]).toEqual(['', [80, 80, 330, 330]]);
+});
+
+/** Two rows cut by one planned line, and both lower places without their borders. */
+function emptied() {
+  const cut = addLine(on(box('p0', 80, 80, 620, 300), box('p1', 80, 320, 620, 600)), [], {at: {x: 350, y: 200}, direction: 'sideBySide', options, snap: false});
+  const ids = planNow(cut.plan).panels.map(o => o.id);
+  return {plan: addRequest(cut.plan, {kind: 'remove'}, ids.slice(2)).plan, ids};
+}
+
+test('places without borders in a row that is not selected stay', () => {
+  const {plan, ids} = emptied();
+  const out = pick(plan, ids.slice(0, 2), 'sideBySide', 60);
+  expect(shapes(out.plan).slice(2)).toEqual(shapes(plan).slice(2));
+  expect(planNow(out.plan).panels.map(o => o.corners[1].x).slice(0, 2)).toEqual([320, 620]);
+});
+
+test('two selected planned places without borders take the new gap', () => {
+  const {plan, ids} = grid();
+  const off = addRequest(plan, {kind: 'remove'}, ids).plan;
+  const out = pick(off, ids, 'sideBySide', 60);
+  expect(out.plan.steps.map(s => s.request)).toMatchObject([{kind: 'grid', options: {gaps: {sideBySide: 60}}}, {kind: 'remove'}]);
+  expect([out.message, shown(out.plan, ids).sideBySide]).toEqual(['', 60]);
+});
+
+test('a gap beside the selected panels that stays is said', () => {
+  const lean = on(box('a', 80, 80, 340, 600), panel('b', [{x: 360, y: 80}, {x: 620, y: 80}, {x: 620, y: 600}, {x: 380, y: 600}]));
+  const ink = on(box('a', 80, 80, 340, 600), {...box('i', 360, 80, 620, 600), ink: [{left: 365, top: 85, right: 615, bottom: 595}]});
+  const wide = on(box('a', 80, 80, 280, 600), box('b', 400, 80, 620, 600));
+  for (const plan of [lean, ink, wide]) {
+    expect(pick(plan, ['a'], 'sideBySide', 60)).toMatchObject({plan, message: GAPS_STAY_MESSAGE});
+  }
+  // One gap changes and the other one stays.
+  const some = on(box('a', 80, 80, 340, 300), box('b', 360, 80, 620, 300), box('c', 80, 320, 280, 600), box('d', 400, 320, 620, 600));
+  const out = pick(some, ['a', 'c'], 'sideBySide', 40);
+  expect([out.plan === some, out.message]).toEqual([false, GAPS_STAY_MESSAGE]);
+  // A place without borders between two panels is no gap that stays.
+  const between = addRequest(on(box('p0', 80, 80, 200, 600), box('p1', 220, 80, 480, 600), box('p2', 500, 80, 620, 600)), {kind: 'remove'}, ['p1']).plan;
+  expect(pick(between, ['p0', 'p2'], 'sideBySide', 40).message).toBe('');
+});
+
+test('after a gap pick on a Layout the same panels are selected', () => {
+  const size = {width: 1920, height: 2560};
+  const empty = emptyPlan({...pageWith([areaIn({size, margin: sameMargins(120)})]), size, margin: sameMargins(120)});
+  const wrong: string[] = [];
+  for (const {id} of UPRIGHT_LAYOUTS) {
+    const made = pressWay(empty, ['area'], {kind: 'layout', layout: id}, options);
+    for (const way of ['sideBySide', 'stacked'] as const) {
+      for (const one of made.made) {
+        const out = pick(made.plan, [one], way, 48);
+        if (out.plan !== made.plan && selectionAfter(made.plan, out, [one]).join() !== one) {
+          wrong.push([id, way, one].join(' '));
+        }
+      }
+    }
+  }
+  expect(wrong).toEqual([]);
+});
+
+test('planned gaps that differ show "Mixed"; gaps read from the page may differ by 4 px', () => {
+  const {plan, ids} = grid();
+  const part = pick(plan, [ids[0]], 'sideBySide', 24).plan;
+  expect([shown(part, [ids[1]]).sideBySide, shown(part, [ids[0]]).sideBySide]).toEqual(['mixed', 24]);
+  const read = on(box('a', 80, 80, 340, 600), box('b', 360, 80, 620, 600), box('c', 644, 80, 900, 600));
+  expect(shown(read, ['b']).sideBySide).toBe(20);
+});
+
 test('every layout, read back 1 px off: with all panels selected the row shows one number, and a pick changes every gap', () => {
   const sets = [[UPRIGHT_LAYOUTS, {width: 1920, height: 2560}], [LANDSCAPE_LAYOUTS, {width: 2560, height: 1920}]] as const;
   const wrong: string[] = [];
@@ -172,4 +292,16 @@ test('every layout, read back 1 px off: with all panels selected the row shows o
     }
   }
   expect(wrong).toEqual([]);
+});
+
+test('a held border that shows the number picked adds no step (TASK-0220)', () => {
+  // A gap of 47.5 px, which the row shows as 48.
+  const plan = on(box('p0', 80, 80, 300, 600), box('p1', 347.5, 80, 620, 600));
+  const held = heldLines(plan).find(b => b.direction === 'sideBySide' && !b.outer);
+  if (!held) {
+    throw new Error('the border between the two is not held');
+  }
+  expect(settingsShown(plan, [], held, options).gaps.sideBySide).toBe(48);
+  expect(changeSetting(plan, [], held, {gap: 'sideBySide', px: 48}, options).plan).toBe(plan);
+  expect(changeSetting(plan, [], held, {gap: 'sideBySide', px: 49}, options).plan).not.toBe(plan);
 });

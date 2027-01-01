@@ -361,7 +361,7 @@ export const DRAW_AS_CHOICES: {value: DrawAs; label: string; description: string
   {value: 'lines', label: 'Layer', description: 'A top layer. Its white gaps hide the drawing underneath.'},
   {value: 'template', label: 'Template', description: "Part of the page's template. No extra layer, hides nothing."},
 ];
-/** It starts on Template (the planner's assumption in FEAT-0007; the owner can overrule it). */
+/** It starts on Template (an assumption of the planning in FEAT-0007, not decided yet). */
 export const DEFAULT_DRAW_AS: DrawAs = 'template';
 
 /**
@@ -371,14 +371,14 @@ export const DEFAULT_DRAW_AS: DrawAs = 'template';
  */
 export type PageChoice = 'none' | 'update' | 'add';
 /**
- * A Draw with "Template" gives the open page its panels as its background (the owner, 2026-12-24, TASK-0095; the only way
+ * A Draw with "Template" gives the open page its panels as its background (decided 2026-12-24, TASK-0095; the only way
  * since TASK-0209). Where that is refused, `drawChoices` gives 'none' without fixing Save on Yes, so that Draw draws only
  * the lines and makes no template (`makesNoTemplate`).
  */
 export const DEFAULT_PAGE: PageChoice = 'update';
 
 /**
- * A Draw never writes a file to MyStyle (the owner, 2026-12-23, TASK-0090): its picture stays in the plugin's own folder,
+ * A Draw never writes a file to MyStyle (decided 2026-12-23, TASK-0090): its picture stays in the plugin's own folder,
  * written over by the next Draw, and a page that gets it keeps its own copy inside the note. Saving a template under a
  * name is a tap of its own, on the page "New Template" (TASK-0122).
  */

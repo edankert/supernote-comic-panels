@@ -273,7 +273,7 @@ describe('screen text', () => {
     expect(templateFallbackLine(6)).toBe('No template border found here: new lines are 6 px.');
     expect(templateFallbackLine(4)).toBe('No template border found here: new lines are 4 px.');
   });
-  it('starts on the choices the owner asked for', () => {
+  it('starts on the decided choices', () => {
     expect(ACROSS_DEFAULT).toBe('keep');
     expect(PANELS_LAYER_NAME).toBe('Panels');
     expect(DRAW_BUTTON_LABEL).toBe('Draw');

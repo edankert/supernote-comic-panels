@@ -1,0 +1,8 @@
+{
+"a own page with a slanted gap#1":{"margins":{"top":60,"left":60,"bottom":60,"right":60},"gaps":{"sideBySide":40,"stacked":48},"width":{"size":0.5,"label":"0.5","units":576,"pixels":"6 px"},"widthPx":6,"colour":{"label":"Black","penColor":0,"square":"#000000"},"missing":["horizontal gap"],"outside":[]},
+"a own page with four panels#1":{"margins":{"top":60,"left":60,"bottom":60,"right":60},"gaps":{"sideBySide":40,"stacked":50},"width":{"size":0.5,"label":"0.5","units":576,"pixels":"6 px"},"widthPx":6,"colour":{"label":"Black","penColor":0,"square":"#000000"},"missing":[],"outside":[]},
+"a own page with two panels side by side#1":{"margins":{"top":80,"left":80,"bottom":100,"right":80},"gaps":{"sideBySide":20,"stacked":48},"width":{"size":0.5,"label":"0.5","units":576,"pixels":"6 px"},"widthPx":6,"colour":{"label":"Black","penColor":0,"square":"#000000"},"missing":["horizontal gap"],"outside":[]},
+"a template page with a slanted gap#1":{"margins":{"top":59,"left":59,"bottom":61,"right":61},"gaps":{"sideBySide":40,"stacked":48},"width":{"size":0.5,"label":"0.5","units":576,"pixels":"6 px"},"widthPx":6,"colour":null,"missing":["horizontal gap"],"outside":[]},
+"a template page with four panels#1":{"margins":{"top":59,"left":59,"bottom":61,"right":61},"gaps":{"sideBySide":40,"stacked":50},"width":{"size":0.5,"label":"0.5","units":576,"pixels":"6 px"},"widthPx":6,"colour":null,"missing":[],"outside":[]},
+"a template page with two panels side by side#1":{"margins":{"top":79,"left":79,"bottom":101,"right":81},"gaps":{"sideBySide":20,"stacked":48},"width":{"size":0.5,"label":"0.5","units":576,"pixels":"6 px"},"widthPx":6,"colour":null,"missing":["horizontal gap"],"outside":[]}
+}

@@ -1,5 +1,5 @@
 /**
- * The time limits of the tests (TASK-0123, chosen by the owner on 2026-12-28): `npm test` at most 60 s, one test file at most
+ * The time limits of the tests (TASK-0123, decided 2026-12-28): `npm test` at most 60 s, one test file at most
  * 20 s, `npm run both-ways` at most 3 minutes. A run that goes over prints one line that starts with "TIME LIMIT"; it never
  * fails the run, as the Mac may be busy with the tests of another project. The line gives the load of the Mac, so a slow run
  * on a busy Mac can be told from slow tests.

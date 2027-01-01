@@ -6,10 +6,11 @@ import type {DrawPanels, DrawSide, OutlinedPanel} from '../src/draw-panels';
 import {panelLines, replacement, templateHoldsPanels, type LaidItem} from '../src/panel-lines';
 import {lineQuad, penShift, ringOf} from '../src/panel-picture';
 import type {Point} from '../src/geometry';
-import {panelsOfPlan} from '../testing/panelsFromPlan';
+import {emptyPlan} from '../src/outlinePlan';
+import {readOutlines, type PageToRead} from '../src/outlineRead';
+import {panelsToDraw} from '../src/pagePlan';
 import {emptyGrid} from '../src/pixels';
 import {pageLinesFor} from '../src/plan';
-import {emptyPlan, type PlanPage} from '../src/requests';
 import {COVER_LAYERS, PANEL_LAYER, readElement} from '../testing/coverPage';
 
 const side = (width = 8, colour = 0): DrawSide => ({width, colour, there: true});
@@ -103,8 +104,8 @@ it.each([
   // The background is white now, so the panels come from the lines on the layer alone.
   const ticked = new Set([PANEL_LAYER]);
   const lines = pageLinesFor(emptyGrid(size), size, elements, ticked, COVER_LAYERS);
-  const page: PlanPage = {walls: lines.without(new Set()), lines, size, margin: {left: 0, top: 0, right: 0, bottom: 0}, planOn: 'outlines'};
-  const read = panelsOfPlan({plan: emptyPlan(page), elements, ticked, userBorders: [], oldBackground: false});
+  const page: PageToRead = {walls: lines.without(new Set()), lines, size, margin: {left: 0, top: 0, right: 0, bottom: 0}};
+  const read = panelsToDraw(emptyPlan(readOutlines(page)));
   expect(read.panels).toHaveLength(2);
   read.panels.forEach(panel => {
     const was = laid.panels.find(x => x.kind === 'sides' && panel.kind === 'sides' && Math.abs(x.corners[0].x - panel.corners[0].x) <= 1) as OutlinedPanel;

@@ -608,7 +608,7 @@ export function marginLabel(px: number): string {
 }
 
 /**
- * The names of the two gaps (TASK-0208, the owner's card of 2026-12-31): "Horizontal" is the gap between panels on top of each
+ * The names of the two gaps (TASK-0208, decided 2026-12-31): "Horizontal" is the gap between panels on top of each
  * other, which runs from left to right as a line of "Horizontal line" does, and "Vertical" the gap between panels side by
  * side. The keys say how the panels stand (`sideBySide`, `stacked`), and settings.json keeps each value under its key.
  */
@@ -842,6 +842,8 @@ export function lineTooNarrowLine(minPx: number): string {
   return `The line cannot go there: a part of a panel would be narrower than ${minPx} px.`;
 }
 /** The sentence when a gap is too narrow for the Border width (`gapTooNarrow` in edits.ts). */
+/** A pick on Gaps that did not reach every gap beside the selected panels (TASK-0220). */
+export const GAPS_STAY_MESSAGE = 'Some gaps beside the selected panels stay as they are.';
 export const GAP_TOO_NARROW_MESSAGE = 'The gap is too narrow for this Border width, so the two lines would touch. Choose a wider gap or a thinner border.';
 export const PANEL_TOO_SMALL_MESSAGE = 'This panel is too small to split this way. Choose fewer panels or a narrower gap.';
 export const MERGE_TWO_MESSAGE = 'Select two or more panels that touch, then tap Merge.';

@@ -1,5 +1,5 @@
 {
- "about": "Drawing 2 of TASK-0171, chosen by the owner on 2026-12-29. Each icon is SVG inside viewBox 0 0 41 41: fill none, stroke the ink colour, stroke-width 3, round caps and joins. GREY is the light grey of a selected panel, BG the colour of the button, currentColor the ink. arrow: viewBox 0 0 18 18, stroke-width 1.9.",
+ "about": "Drawing 2 of TASK-0171, decided 2026-12-29. Each icon is SVG inside viewBox 0 0 41 41: fill none, stroke the ink colour, stroke-width 3, round caps and joins. GREY is the light grey of a selected panel, BG the colour of the button, currentColor the ink. arrow: viewBox 0 0 18 18, stroke-width 1.9.",
  "icons": {
   "stacked": "<rect x=\"7.5\" y=\"5.5\" width=\"26\" height=\"30\" rx=\"1.6\" fill=\"none\"/><path d=\"M1.5 20.5H39.5\"/>",
   "sideBySide": "<rect x=\"5.5\" y=\"7.5\" width=\"30\" height=\"26\" rx=\"1.6\" fill=\"none\"/><path d=\"M20.5 1.5V39.5\"/>",

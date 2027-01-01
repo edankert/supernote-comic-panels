@@ -140,6 +140,7 @@ jest.mock('sn-plugin-lib', () => ({
 }));
 
 import {addRequest, emptyPlan, planChanges, selectionAfter, type Plan, type PlanPage, type RequestDraft} from '../src/requests';
+import {fixed} from '../testing/fixed';
 import {drawPlan, readOwnElements} from '../src/supernote';
 
 const SIZE = {width: 800, height: 1000};
@@ -503,7 +504,7 @@ describe('Draw takes away the lines of panels this plugin drew', () => {
     ];
     startWith(els);
     const m = mainPage(els);
-    const split = planSplit(m.walls, [m.select([], {x: 400, y: 500})], {kind: 'grid', across: 2, down: 1}, {gaps: sameGaps(48), units: 576}, m.ctx()).change as LineChange;
+    const split = fixed<LineChange>('drawPlan', () => planSplit(m.walls, [m.select([], {x: 400, y: 500})], {kind: 'grid', across: 2, down: 1}, {gaps: sameGaps(48), units: 576}, m.ctx()).change as LineChange);
     expect(split.removes).toHaveLength(4);
     const changes: PlannedChange[] = [split, clearAt({x: 200, y: 250}, [0], 1)];
     const report = await drawPlan(page, changes, m.opts);
@@ -531,10 +532,13 @@ describe('Draw takes away the lines of panels this plugin drew', () => {
     const els = [...ownBox('left', LEFT, writeTag('dddddd', 'p1')), ...ownBox('right', RIGHT, writeTag('dddddd', 'p2'))];
     startWith(els);
     const m = mainPage(els);
-    const r = planMerge(m.walls, [m.select([], {x: 200, y: 500}), m.select([], {x: 600, y: 500})], {gaps: sameGaps(48), units: 576}, m.ctx());
-    if ('message' in r) {
-      throw new Error(r.message);
-    }
+    const r = fixed<{change: PlannedChange}>('drawPlan', () => {
+      const made = planMerge(m.walls, [m.select([], {x: 200, y: 500}), m.select([], {x: 600, y: 500})], {gaps: sameGaps(48), units: 576}, m.ctx());
+      if ('message' in made) {
+        throw new Error(made.message);
+      }
+      return made;
+    });
     const report = await drawPlan(page, [r.change], m.opts);
     expect(report).toMatchObject({outcome: 'drawn', whiteMarks: 0, inserted: 2, oldLines: 6, oldRemoved: 6, oldKept: null});
     // Left: the left panel's left line and the right panel's right line, and the two new lines.
@@ -551,10 +555,13 @@ describe('Draw takes away the lines of panels this plugin drew', () => {
     const els = [...ownBox('top', top, writeTag('dddddd', 'p1')), ...ownBox('below', below, writeTag('dddddd', 'p2'))];
     startWith(els);
     const m = mainPage(els);
-    const r = planMerge(m.walls, [m.select([], {x: 400, y: 250}), m.select([], {x: 238, y: 700})], {gaps: sameGaps(48), units: 576}, m.ctx());
-    if ('message' in r) {
-      throw new Error(r.message);
-    }
+    const r = fixed<{change: PlannedChange}>('drawPlan', () => {
+      const made = planMerge(m.walls, [m.select([], {x: 400, y: 250}), m.select([], {x: 238, y: 700})], {gaps: sameGaps(48), units: 576}, m.ctx());
+      if ('message' in made) {
+        throw new Error(made.message);
+      }
+      return made;
+    });
     const report = await drawPlan(page, [r.change], m.opts);
     expect(report).toMatchObject({outcome: 'drawn', whiteMarks: 0, inserted: 3, oldLines: 5, oldRemoved: 5});
     expect(labels().filter(l => !l.startsWith('new'))).toEqual(['top 0', 'top 1', 'below 2']);
@@ -566,7 +573,7 @@ describe('Draw takes away the lines of panels this plugin drew', () => {
     startWith(els);
     mockDevice.reloadStale = true;
     const m = mainPage(els);
-    const split = planSplit(m.walls, [m.select([], {x: 400, y: 500})], {kind: 'grid', across: 2, down: 1}, {gaps: sameGaps(48), units: 576}, m.ctx()).change as LineChange;
+    const split = fixed<LineChange>('drawPlan', () => planSplit(m.walls, [m.select([], {x: 400, y: 500})], {kind: 'grid', across: 2, down: 1}, {gaps: sameGaps(48), units: 576}, m.ctx()).change as LineChange);
     const report = await drawPlan(page, [split], m.opts);
     expect(report).toMatchObject({outcome: 'drawn', inserted: 8, oldLines: 4, oldRemoved: 0, oldKept: 'not-found'});
     expect(mockDevice.calls.some(c => c.startsWith('deleteElements'))).toBe(false);
@@ -582,7 +589,7 @@ describe('Draw takes away the lines of panels this plugin drew', () => {
     const els = [...ownBox('old', P, OLD_TAG), stroke('left ink', [{x: 200, y: 200}, {x: 300, y: 300}], 0)];
     startWith(els);
     const m = mainPage(els);
-    const split = planSplit(m.walls, [m.select([], {x: 400, y: 500})], {kind: 'grid', across: 2, down: 1}, {gaps: sameGaps(48), units: 576}, m.ctx()).change as LineChange;
+    const split = fixed<LineChange>('drawPlan', () => planSplit(m.walls, [m.select([], {x: 400, y: 500})], {kind: 'grid', across: 2, down: 1}, {gaps: sameGaps(48), units: 576}, m.ctx()).change as LineChange);
     // The user moved the old top line after the main page read the page.
     const moved = copy(els).map(el => (el.label === 'old 0' ? {...el, geometry: {...el.geometry, points: [{x: 100, y: 120}, {x: 700, y: 120}]}} : el));
     startWith(moved);
@@ -624,11 +631,14 @@ describe('Draw after Start again (TASK-0062)', () => {
     });
     const lines = pageLinesFor(null, SIZE, read, new Set(), LAYERS);
     const bare: PlanPage = {walls: lines.without(new Set()), lines, size: SIZE, margin: EMPTY_PAGE_MARGIN};
-    let plan = addRequest(emptyPlan(bare), {kind: 'start', lines: everyOwnLine(SIZE, read, LAYERS), panels: []}).plan as Plan;
-    for (const way of ways) {
-      plan = addRequest(plan, way(selectionAfter(plan))).plan as Plan;
-    }
-    return {changes: planChanges(plan), opts: {layer: PANELS, walls: bare.walls, edgeLayers: [], margin: EMPTY_PAGE_MARGIN, pageLines: lines}};
+    const changes = fixed<PlannedChange[]>('drawPlan', () => {
+      let plan = addRequest(emptyPlan(bare), {kind: 'start', lines: everyOwnLine(SIZE, read, LAYERS), panels: []}).plan as Plan;
+      for (const way of ways) {
+        plan = addRequest(plan, way(selectionAfter(plan))).plan as Plan;
+      }
+      return planChanges(plan);
+    });
+    return {changes, opts: {layer: PANELS, walls: bare.walls, edgeLayers: [], margin: EMPTY_PAGE_MARGIN, pageLines: lines}};
   }
   const grid = (panels: Point[]): RequestDraft => ({kind: 'grid', across: 2, down: 1, options: {gaps: sameGaps(48), units: 576}, panels});
 
@@ -688,7 +698,7 @@ describe('slanted cuts at Draw (TASK-0025)', () => {
     const els = [...ownBox('old', P, OLD_TAG)];
     startWith(els);
     const m = mainPage(els);
-    const split = planSplit(m.walls, [m.select([], {x: 400, y: 500})], SLANT, {gaps: sameGaps(48), units: 576}, m.ctx()).change as LineChange;
+    const split = fixed<LineChange>('drawPlan', () => planSplit(m.walls, [m.select([], {x: 400, y: 500})], SLANT, {gaps: sameGaps(48), units: 576}, m.ctx()).change as LineChange);
     const slanted = split.lines.filter(isSlanted);
     expect(slanted).toHaveLength(2);
     // Only level and upright lines are ever old lines that Draw finds and deletes.
@@ -707,10 +717,13 @@ describe('slanted cuts at Draw (TASK-0025)', () => {
     expect(next.pageLines.slanted).toHaveLength(2);
     expect(next.pageLines.lines.every(l => spanOf(l) !== null)).toBe(true);
     const half = next.select([], {x: 200, y: 500});
-    const again = planSplit(next.walls, [half], {kind: 'grid', across: 2, down: 1}, {gaps: sameGaps(48), units: 576}, next.ctx());
+    const again = fixed<ReturnType<typeof planSplit>>('drawPlan', () => planSplit(next.walls, [half], {kind: 'grid', across: 2, down: 1}, {gaps: sameGaps(48), units: 576}, next.ctx()));
     expect(again.refused).toEqual([]);
     expect(again.slanted).toBe(1);
     const second = again.change as LineChange;
+    // The first Draw gave its lines new tags, which differ each time, so the recorded lines take those of the page as it is now.
+    const onPage = [...next.pageLines.lines, ...(next.pageLines.slanted ?? [])] as {ref: number; tag: string}[];
+    second.removes = second.removes?.map(l => ({...l, tag: onPage.find(o => o.ref === (l as unknown as {ref: number}).ref)!.tag}));
     const oldSlanted = (second.removes ?? []).filter(isSlanted);
     expect(oldSlanted).toHaveLength(1);
     expect(oldSlanted[0].kind).toBe('page');
@@ -739,8 +752,8 @@ describe('slanted cuts at Draw (TASK-0025)', () => {
     const els = [...ownBox('old', P, OLD_TAG)];
     const m = mainPage(els);
     const panel = m.select([], {x: 400, y: 500});
-    const slantedSplit = planSplit(m.walls, [panel], SLANT, {gaps: sameGaps(48), units: 576}, m.ctx()).change as LineChange;
-    const straightSplit = planSplit(m.walls, [panel], {kind: 'grid', across: 2, down: 1}, {gaps: sameGaps(48), units: 576}, m.ctx()).change as LineChange;
+    const slantedSplit = fixed<LineChange>('drawPlan', () => planSplit(m.walls, [panel], SLANT, {gaps: sameGaps(48), units: 576}, m.ctx()).change as LineChange);
+    const straightSplit = fixed<LineChange>('drawPlan', () => planSplit(m.walls, [panel], {kind: 'grid', across: 2, down: 1}, {gaps: sameGaps(48), units: 576}, m.ctx()).change as LineChange);
     const box = oldLinesLasso(removedPageLines([slantedSplit]), SIZE);
     expect(box).toEqual(oldLinesLasso(removedPageLines([straightSplit]), SIZE));
     expect(box).toEqual({left: 95, top: 95, right: 705, bottom: 905});

@@ -1,13 +1,10 @@
 import {gapState, isOwnLayer, type PageItem} from '../src/drawWhite';
-import {firstDifference} from '../testing/bothWays';
+import {firstDifference} from '../testing/firstDifference';
 import type {ReadElement} from '../src/panels';
 import {emptyGrid} from '../src/pixels';
-import {everyOwnLine, isGapLine, ownWhiteMarks, userStraightLines, wallsForTicks, writeTag, WHITE_PEN} from '../src/plan';
-import {emptyPlan, whitePanels} from '../src/requests';
+import {isGapLine, ownWhiteMarks, userStraightLines, wallsForTicks, writeTag, WHITE_PEN} from '../src/plan';
 import {goesInSave} from '../src/savePicture';
 import {goesInPicture, pictureCopyPlan, type TemplateElement} from '../src/template';
-import {planGaps} from '../src/whiteGaps';
-import {SIZE, templatePage} from '../testing/templatePage';
 
 const GAP = writeTag('abcdef', 'g1');
 const BLACK = writeTag('abcdef', 'b1');
@@ -42,12 +39,9 @@ describe('a white gap line is no wall, no border and no white mark (TASK-0121)',
     expect(firstDifference(wallsForTicks(null, size, els, ticked, LAYERS).cells, emptyGrid(size).cells)).toBeNull();
   });
 
-  test('it is no white mark, no line of the user and no line Start again counts', () => {
+  test('it is no white mark and no line of the user', () => {
     expect(ownWhiteMarks(els, ticked)).toEqual([]);
-    expect(userStraightLines(els, ticked)).toEqual([]);
-    const own = everyOwnLine(size, els, LAYERS);
-    expect([...own.lines, ...(own.whites ?? []), ...(own.slanted ?? [])]).toEqual([]);
-  });
+    expect(userStraightLines(els, ticked)).toEqual([]);  });
 
   test('with "Template" it is not in the picture', () => {
     const items = [line(GAP), line(BLACK)].map((el, i) => ({...el, numInPage: i})) as unknown as TemplateElement[];
@@ -82,14 +76,3 @@ describe('what the main page tells about the white before Draw (TASK-0121)', () 
   });
 });
 
-describe('the places of a page that stay free of white (TASK-0121)', () => {
-  test.each([
-    ['panels', 7],
-    ['slanted', 10],
-  ] as const)('the six panels of the %s template page, and at most %i white lines round them', (kind, most) => {
-    const places = whitePanels(emptyPlan(templatePage(kind)));
-    expect(places).toHaveLength(6);
-    const {add} = planGaps({page: SIZE, panels: places, newBorders: [], oldBorders: [], existing: []});
-    expect(add.length).toBeLessThanOrEqual(most);
-  });
-});

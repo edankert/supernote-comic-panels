@@ -235,6 +235,7 @@ jest.mock('../src/supernote', () => {
 import App from '../App';
 import {BUTTON_COMIC_PANELS} from '../src/buttons';
 import {QUICK_PICK_PAUSE_MS} from '../src/quickPick';
+import {GAPS_STAY_MESSAGE} from '../src/plan';
 import {readSettings} from '../src/settings';
 
 // Before the pause is taken over below: the timers that still run are noted, so that no test sleeps for them.
@@ -401,6 +402,21 @@ it('panels on the page: the rows show their gap, and a pick changes it for the s
     expect(value('Horizontal gap')).toBe('80 px');
     await press('Undo');
     expect(value('Horizontal gap')).toBe('68 px');
+  } finally {
+    ROWS.length = 0;
+  }
+});
+
+it('a gap beside the selected panels that no pick reaches is said in the band, and the number counts for new lines (TASK-0220)', async () => {
+  // Two panels on top of each other, 128 px apart: too far to be one gap.
+  ROWS.push([131, 1140], [1260, 2429]);
+  try {
+    await press('Cancel');
+    await openPage();
+    await press('Select all');
+    await type('Horizontal gap', '80');
+    expect(texts()).toContain(GAPS_STAY_MESSAGE);
+    expect(value('Horizontal gap')).toBe('80 px');
   } finally {
     ROWS.length = 0;
   }

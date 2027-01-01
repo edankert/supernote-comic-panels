@@ -1,0 +1,1472 @@
+version: 1
+updated: "2026-12-27T08:56Z"
+
+template:
+  replace_me: false
+
+project:
+  name: "supernote-comic-panels"
+  summary: "Supernote plugin (React Native, sn-plugin-lib) that draws comic panel borders on a note page, changes them on one working page and clears the drawing inside a panel. Version 1.0.0 is being prepared."
+  repo_root: "."
+
+# Optional team model for multi-user/multi-agent projects. Descriptive only:
+# project-os keeps no session/claim/heartbeat state — coordination is delegated
+# to the tool's native orchestration (see tools/instructions/SNAPSHOT.md).
+# team:
+#   members:
+#     - id: user:owner
+#       tool: claude-code
+#       adapter: tools/adapters/claude-code
+#     - id: user:alice
+#       tool: codex
+#       adapter: tools/adapters/codex
+
+retention:
+  policy: active-and-recent
+  recent_changes_max: 25
+  # Read by tools/scripts/sync-snapshot.py (ADR-0018). Absent = feature off.
+  derive_fields: true      # title/goal derived from the note
+  derive_lists: true       # reverse lists follow the child notes (ADR-0048)
+  prune_window: 25         # keep N most recent terminal items per collection
+  note: "Snapshot keeps active work + recent changes for handoff; notes are the archive."
+
+docs_system:
+  source_of_truth: SNAPSHOT.yaml
+  instructions:
+    - tools/instructions/OBSIDIAN.md
+    - tools/instructions/MARKDOWN.md
+    - tools/instructions/LIFECYCLE.md
+  references:
+    - docs/PHASES.md           # Phase registry (optional phase-gated development)
+    - docs/__bases__/NAVIGATION.base # Optional Obsidian navigation view
+    - docs/__bases__/CONTEXT.base    # Optional Obsidian active-note context view
+    - docs/reference/README.md # Optional non-lifecycle reference/source documentation area
+    - tools/cockpit/README.md  # Optional local docs cockpit browser
+
+# ID allocation helpers (highest allocated numbers).
+counters:
+  ADR: 0
+  CHG:
+    last_date: 0
+  DES: 0
+  FEAT: 20
+  ISS: 12
+  PHASE: 6
+  REQ: 0
+  RISK: 18
+  REL: 3
+  TASK: 222
+  TST: 14
+  WF: 0
+
+# Current focus (set when something is actively being worked).
+focus:
+  phase: "PHASE-0002"        # Active development phase (PHASE-### note link/ID preferred)
+  feature: ""
+  task: "TASK-0217"
+  issue: "ISS-0011"
+  release: "REL-0003"
+  note: "1.1.0 is on GitHub and InkHub. 1.1.1 (REL-0003, the gap repairs) is being published on GitHub approved on 2027-01-01. Then TASK-0217 (ISS-0011): the unused planner code goes and npm test fits 60 s, which closes PHASE-0002."
+
+# Canonical state for tracked items.
+items:
+  # Pruned by retention policy (ADR-0018); the notes remain the archive.
+  features:
+    FEAT-0017:
+      file: "docs/features/sideways-and-landscape/FEAT-0017-Comic-Panels-Works-Sideways-And-In-A-Landscape-Note.md"
+      title: "Comic Panels works sideways and in a landscape note"
+      status: done
+      phase: "PHASE-0002"
+      owner: "user:owner"
+      tasks: ["TASK-0184", "TASK-0185", "TASK-0186", "TASK-0187", "TASK-0188", "TASK-0189", "TASK-0190", "TASK-0191", "TASK-0192", "TASK-0193", "TASK-0194", "TASK-0195", "TASK-0196", "TASK-0197", "TASK-0198", "TASK-0199", "TASK-0200", "TASK-0201", "TASK-0202", "TASK-0203", "TASK-0204", "TASK-0205", "TASK-0206", "TASK-0207", "TASK-0208", "TASK-0209", "TASK-0210", "TASK-0211", "TASK-0212", "TASK-0213", "TASK-0215", "TASK-0216", "TASK-0218", "TASK-0219", "TASK-0220", "TASK-0222"]
+      tests: ["TST-0001", "TST-0014"]
+      risks: ["RISK-0017", "RISK-0018"]
+    FEAT-0012:
+      file: "docs/features/supernotes-look/FEAT-0012-The-Screens-Look-Like-Supernotes-Own-Plugin.md"
+      title: "The screens look like Supernote's own plugin, with Cancel and Draw in the title bar"
+      status: done
+      phase: "PHASE-0001"
+      owner: "user:owner"
+      tasks: ["TASK-0097", "TASK-0099", "TASK-0111"]
+      tests: ["TST-0001", "TST-0013"]
+    FEAT-0013:
+      file: "docs/features/named-setting-sets/FEAT-0013-Named-Sets-Of-Settings.md"
+      title: "Named sets of settings"
+      status: deferred
+      phase: "PHASE-0003"
+      owner: "user:owner"
+    FEAT-0014:
+      file: "docs/features/clear-removes-key-words/FEAT-0014-Clear-Drawing-Removes-Key-Words-And-Headings.md"
+      title: "Clear drawing removes key words and headings too"
+      status: deferred
+      phase: "PHASE-0005"
+      owner: "user:owner"
+    FEAT-0016:
+      file: "docs/features/layout-page-as-grid/FEAT-0016-The-Layout-Page-Shows-Its-Layouts-In-A-Grid.md"
+      title: "The Layout page shows its layouts in a grid"
+      status: done
+      phase: "PHASE-0002"
+      owner: "user:owner"
+    FEAT-0018:
+      file: "docs/features/template-background-colour/FEAT-0018-The-Background-Of-A-Template-Takes-Another-Colour.md"
+      title: "Borders, gaps and background each get their own colour"
+      status: deferred
+      phase: "PHASE-0004"
+      owner: "user:owner"
+    FEAT-0019:
+      file: "docs/features/background-per-panel/FEAT-0019-A-Panel-Has-Its-Own-Background-Colour.md"
+      title: "A panel has its own background colour"
+      status: deferred
+      phase: "PHASE-0004"
+      owner: "user:owner"
+    FEAT-0020:
+      file: "docs/features/spreads/FEAT-0020-Two-Pages-Side-By-Side-As-In-A-Comic-Book.md"
+      title: "Two pages side by side, as in a comic book"
+      status: deferred
+      phase: "PHASE-0006"
+      owner: "user:owner"
+    FEAT-0015:
+      file: "docs/features/template-on-working-page/FEAT-0015-A-Saved-Template-Is-Chosen-On-The-Working-Page.md"
+      title: "A saved template is chosen on the working page"
+      status: deferred
+      phase: "PHASE-0003"
+      owner: "user:owner"
+    FEAT-0001:
+      file: "docs/features/comic-panels-first-version/FEAT-0001-Comic-Panels-First-Version.md"
+      title: "Comic Panels, first version: draw panel borders, split a panel, clear a panel"
+      status: superseded
+      phase: "PHASE-0001"
+      owner: "user:owner"
+      tasks: ["TASK-0001", "TASK-0002", "TASK-0015"]
+      tests: ["TST-0001", "TST-0002"]
+      risks: ["RISK-0001"]
+    FEAT-0002:
+      file: "docs/features/pick-a-panel/FEAT-0002-Pick-A-Panel-On-The-Page.md"
+      title: "Pick a panel on the page"
+      status: superseded
+      phase: "PHASE-0001"
+      owner: "user:owner"
+      tasks: ["TASK-0003", "TASK-0004", "TASK-0005", "TASK-0006", "TASK-0007", "TASK-0008", "TASK-0009", "TASK-0013", "TASK-0014"]
+      tests: ["TST-0003", "TST-0004"]
+      risks: ["RISK-0001", "RISK-0002"]
+    FEAT-0003:
+      file: "docs/features/undo-a-drawing/FEAT-0003-Undo-A-Drawing-With-One-Tap.md"
+      title: "Undo a drawing with one tap"
+      status: done
+      owner: "user:owner"
+      tasks: ["TASK-0010", "TASK-0011", "TASK-0012"]
+      tests: ["TST-0001"]
+      risks: ["RISK-0001"]
+    FEAT-0004:
+      file: "docs/features/one-main-page/FEAT-0004-One-Main-Page-With-Split-And-Merge.md"
+      title: "One main page: select panels, plan splits and merges, draw them all at once"
+      status: superseded
+      phase: "PHASE-0001"
+      owner: "user:owner"
+      tasks: ["TASK-0016", "TASK-0017", "TASK-0018", "TASK-0019", "TASK-0020", "TASK-0021", "TASK-0022", "TASK-0023", "TASK-0024", "TASK-0025", "TASK-0026", "TASK-0027", "TASK-0028", "TASK-0029", "TASK-0030", "TASK-0031", "TASK-0032", "TASK-0033", "TASK-0034", "TASK-0035", "TASK-0036", "TASK-0045"]
+      tests: ["TST-0001", "TST-0006"]
+      risks: ["RISK-0001", "RISK-0003", "RISK-0004"]
+    FEAT-0005:
+      file: "docs/features/change-drawn-panels/FEAT-0005-Change-Panels-After-They-Are-Drawn.md"
+      title: "Change panels after they are drawn, and place cuts exactly"
+      status: superseded
+      phase: "PHASE-0001"
+      owner: "user:owner"
+      tasks: ["TASK-0037", "TASK-0038", "TASK-0039", "TASK-0040", "TASK-0041", "TASK-0042", "TASK-0043", "TASK-0044"]
+      tests: ["TST-0001", "TST-0007"]
+      risks: ["RISK-0001", "RISK-0003", "RISK-0005"]
+    FEAT-0006:
+      file: "docs/features/remember-settings/FEAT-0006-Remember-Settings-Between-Runs.md"
+      title: "The last settings come back"
+      status: done
+      owner: "user:owner"
+      phase: "PHASE-0001"
+    FEAT-0007:
+      file: "docs/features/panels-as-template/FEAT-0007-Panels-Become-The-Page-Template.md"
+      title: "The page's panels become its template, made from the main page"
+      status: done
+      owner: "user:owner"
+      tasks: ["TASK-0046", "TASK-0047", "TASK-0048", "TASK-0090", "TASK-0095", "TASK-0096", "TASK-0102", "TASK-0112", "TASK-0113", "TASK-0114", "TASK-0122", "TASK-0129", "TASK-0130", "TASK-0135", "TASK-0137", "TASK-0151", "TASK-0152", "TASK-0157", "TASK-0159", "TASK-0180", "TASK-0181", "TASK-0182"]
+      tests: ["TST-0001", "TST-0008"]
+      risks: ["RISK-0001", "RISK-0006", "RISK-0007"]
+      issues: ["ISS-0004", "ISS-0005"]
+    FEAT-0008:
+      file: "docs/features/clean-up-outside-panels/FEAT-0008-Clean-Up-Outside-The-Panels-With-One-Press.md"
+      title: "Clean up outside the panels with one press, no screen"
+      status: deferred
+      phase: "PHASE-0005"
+      owner: "user:owner"
+      tasks: ["TASK-0050"]
+      tests: ["TST-0001", "TST-0009"]
+      risks: ["RISK-0006", "RISK-0008"]
+      issues: ["ISS-0005"]
+    FEAT-0009:
+      file: "docs/features/one-working-page/FEAT-0009-One-Working-Page-For-Every-Panel-Change.md"
+      title: "One working page: every panel change is made on the picture"
+      status: done
+      phase: "PHASE-0001"
+      owner: "user:owner"
+      tasks: ["TASK-0054", "TASK-0055", "TASK-0056", "TASK-0057", "TASK-0067", "TASK-0058", "TASK-0059", "TASK-0060", "TASK-0061", "TASK-0062", "TASK-0063", "TASK-0064", "TASK-0065", "TASK-0066", "TASK-0076", "TASK-0077", "TASK-0078", "TASK-0085", "TASK-0086", "TASK-0087", "TASK-0088", "TASK-0089", "TASK-0091", "TASK-0092", "TASK-0094", "TASK-0098", "TASK-0100", "TASK-0101", "TASK-0103", "TASK-0104", "TASK-0105", "TASK-0106", "TASK-0107", "TASK-0108", "TASK-0109", "TASK-0110", "TASK-0116", "TASK-0117", "TASK-0118", "TASK-0119", "TASK-0120", "TASK-0121", "TASK-0124", "TASK-0125", "TASK-0126", "TASK-0127", "TASK-0128", "TASK-0131", "TASK-0132", "TASK-0133", "TASK-0134", "TASK-0136", "TASK-0138", "TASK-0139", "TASK-0140", "TASK-0141", "TASK-0142", "TASK-0144", "TASK-0145", "TASK-0146", "TASK-0147", "TASK-0148", "TASK-0149", "TASK-0150", "TASK-0153", "TASK-0154", "TASK-0155", "TASK-0156", "TASK-0158", "TASK-0160", "TASK-0161", "TASK-0162", "TASK-0163", "TASK-0164", "TASK-0165", "TASK-0166", "TASK-0167", "TASK-0168", "TASK-0169", "TASK-0170", "TASK-0171", "TASK-0172", "TASK-0173", "TASK-0174", "TASK-0175", "TASK-0176", "TASK-0177", "TASK-0178", "TASK-0179"]
+      tests: ["TST-0001", "TST-0010"]
+      risks: ["RISK-0009", "RISK-0011", "RISK-0012", "RISK-0013"]
+      issues: ["ISS-0003", "ISS-0006", "ISS-0007", "ISS-0008", "ISS-0009"]
+    FEAT-0010:
+      file: "docs/features/partly-erased-strokes/FEAT-0010-Partly-Erased-Strokes-Handled-Like-Other-Strokes.md"
+      title: "Strokes the user partly erased are cleared, cut and copied like other strokes"
+      status: deferred
+      phase: "PHASE-0005"
+      owner: "user:owner"
+      tasks: ["TASK-0068", "TASK-0070", "TASK-0073"]
+      tests: ["TST-0001", "TST-0011"]
+      risks: ["RISK-0006"]
+    FEAT-0011:
+      file: "docs/features/panel-outlines/FEAT-0011-Panel-Changes-Work-On-Outlines-Not-On-Pixels.md"
+      title: "Panel changes are worked out on outlines, not on pixels"
+      status: done
+      phase: "PHASE-0001"
+      owner: "user:owner"
+      tasks: ["TASK-0079", "TASK-0080", "TASK-0081", "TASK-0082", "TASK-0083", "TASK-0115", "TASK-0123"]
+      tests: ["TST-0001", "TST-0012"]
+      risks: ["RISK-0009", "RISK-0010"]
+  tasks:
+    TASK-0222:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0222-A-Side-Dragged-Back-From-The-Edge-Snaps-To-Its-Old-Place.md
+      status: backlog
+      parent: FEAT-0017
+      phase: "[[PHASE-0002]]"
+    TASK-0221:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0221-The-Notes-State-Decisions-Without-Quotes.md
+      status: done
+      parent: ISS-0012
+      phase: "[[PHASE-0002]]"
+    TASK-0220:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0220-A-Gap-Pick-Changes-Exactly-The-Gaps-It-Should.md
+      status: done
+      parent: FEAT-0017
+    TASK-0218:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0218-A-Gap-Change-Works-On-The-Selected-Panels.md
+      status: done
+      parent: FEAT-0017
+    TASK-0219:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0219-A-Second-Draw-With-Layer-Takes-Half-The-Time.md
+      status: done
+      parent: FEAT-0017
+    TASK-0217:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0217-The-Old-Planner-Goes-And-Npm-Test-Fits-Its-Time-Limit.md
+      status: doing
+      parent: ISS-0011
+    TASK-0216:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0216-A-Page-With-Nine-Panels-Opens-Quickly.md
+      status: done
+      parent: FEAT-0017
+    TASK-0215:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0215-Every-Built-In-Background-Is-Read-As-Itself.md
+      status: done
+      parent: FEAT-0017
+    TASK-0214:
+      file: docs/features/layout-page-as-grid/plan/tasks/TASK-0214-The-Layout-Page-Shows-Layouts-By-Rows-For-Upright-And-Landscape-Notes.md
+      status: done
+      parent: FEAT-0016
+    TASK-0213:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0213-Greys-Stay-Grey-When-A-Number-Field-Is-On-The-Page.md
+      status: done
+      parent: FEAT-0017
+    TASK-0212:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0212-Panel-Layers-And-Backup-On-The-Main-Page-And-Page-Set-Up-In-Sections.md
+      status: done
+      parent: FEAT-0017
+    TASK-0211:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0211-Template-Keeps-The-Shape-Of-Panels-Without-A-Border-In-The-Picture.md
+      status: done
+      parent: FEAT-0017
+    TASK-0210:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0210-A-Line-Under-A-Slanted-Row-Snaps-To-The-Gap-Above-It.md
+      status: done
+      parent: FEAT-0017
+    TASK-0209:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0209-Template-Always-Updates-The-Open-Page.md
+      status: done
+      parent: FEAT-0017
+    TASK-0208:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0208-More-Room-In-The-Settings-Column.md
+      status: done
+      parent: FEAT-0017
+    TASK-0207:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0207-A-Slanted-Line-Lines-Up-With-The-Slanted-Lines-Beside-It.md
+      status: done
+      parent: FEAT-0017
+    TASK-0206:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0206-The-Gaps-Are-One-Section-And-Two-Rows-Change-With-The-Tool.md
+      status: done
+      parent: FEAT-0017
+    TASK-0205:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0205-One-Row-Moves-The-Selected-Point-Of-A-Line.md
+      status: done
+      parent: FEAT-0017
+    TASK-0204:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0204-A-Slanted-Line-Snaps-With-All-Its-Ends.md
+      status: done
+      parent: FEAT-0017
+    TASK-0202:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0202-Snap-Works-On-A-Line-Over-Several-Rows.md
+      status: done
+      parent: FEAT-0017
+    TASK-0203:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0203-Template-Takes-The-Emptied-Panel-Layer-Away.md
+      status: done
+      parent: FEAT-0017
+    TASK-0201:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0201-Grey-Borders-In-A-Template-Are-Read-As-Panels.md
+      status: done
+      parent: FEAT-0017
+    TASK-0200:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0200-Layer-Asks-To-Replace-A-Template-With-Panels.md
+      status: done
+      parent: FEAT-0017
+    TASK-0199:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0199-The-Plan-Is-The-Panels-Themselves.md
+      status: done
+      parent: FEAT-0017
+    TASK-0198:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0198-Layer-Lays-All-Its-Lines-Anew-At-Every-Draw.md
+      status: done
+      parent: FEAT-0017
+    TASK-0197:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0197-Template-Draws-A-New-Picture-Of-The-Panels.md
+      status: done
+      parent: FEAT-0017
+    TASK-0196:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0196-A-Slanted-Border-Ends-At-The-Corner-Of-Its-Panel.md
+      status: done
+      parent: FEAT-0017
+    TASK-0195:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0195-Page-Set-Up-Puts-The-Backup-Back-As-A-New-Note.md
+      status: done
+      parent: FEAT-0017
+    TASK-0194:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0194-Update-This-Page-Changes-The-Background-In-The-Note-File.md
+      status: done
+      parent: FEAT-0017
+    TASK-0193:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0193-Headings-Links-Pictures-Text-Boxes-And-Erased-Strokes-Come-Along-However-The-Tablet-Is-Held.md
+      status: superseded
+      parent: FEAT-0017
+    TASK-0189:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0189-Draw-With-Layer-Lands-Exactly-However-The-Tablet-Is-Held.md
+      status: done
+      parent: FEAT-0017
+    TASK-0190:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0190-The-Number-You-Type-Stays-Above-The-Keyboard-Sideways.md
+      status: done
+      parent: FEAT-0017
+    TASK-0191:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0191-Update-This-Page-Works-However-The-Tablet-Is-Held.md
+      status: done
+      parent: FEAT-0017
+    TASK-0192:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0192-Update-This-Page-Is-Quicker.md
+      status: superseded
+      parent: FEAT-0017
+    TASK-0187:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0187-Every-List-Stands-At-The-Right-Place.md
+      status: done
+      parent: FEAT-0017
+    TASK-0184:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0184-Every-Page-Works-On-A-Tablet-Held-Sideways.md
+      status: done
+      parent: FEAT-0017
+    TASK-0185:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0185-Draw-Puts-Everything-In-Its-Place-On-A-Landscape-Note.md
+      status: done
+      parent: FEAT-0017
+    TASK-0186:
+      file: docs/features/sideways-and-landscape/plan/tasks/TASK-0186-The-Texts-Say-That-Sideways-Works.md
+      status: done
+      parent: FEAT-0017
+    TASK-0183:
+      file: docs/features/one-working-page/plan/tasks/TASK-0183-The-Public-Pages-Show-Facts-And-Real-Pictures.md
+      status: done
+      parent: REL-0001
+    TASK-0182:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0182-New-Border-Pieces-Lie-Level-With-The-Border-They-Join.md
+      status: done
+      parent: FEAT-0007
+    TASK-0180:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0180-A-Page-With-A-Small-Drawing-Gets-Its-Template-Too.md
+      status: done
+      parent: FEAT-0007
+    TASK-0181:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0181-The-Small-Note-Takes-The-Wider-White-Marks.md
+      status: done
+      parent: FEAT-0007
+    TASK-0179:
+      file: docs/features/one-working-page/plan/tasks/TASK-0179-A-Public-Copy-Without-The-Owners-Name-Is-Made-By-A-Script.md
+      status: done
+      parent: FEAT-0009
+    TASK-0178:
+      file: docs/features/one-working-page/plan/tasks/TASK-0178-What-Can-Be-Prepared-For-Publishing-Is-Ready.md
+      status: done
+      parent: FEAT-0009
+    TASK-0177:
+      file: docs/features/one-working-page/plan/tasks/TASK-0177-What-The-Independent-Reviews-Of-1.0.0-Found-Is-Mended.md
+      status: done
+      parent: FEAT-0009
+    TASK-0175:
+      file: docs/features/one-working-page/plan/tasks/TASK-0175-Clear-Drawing-Says-When-It-Leaves-Partly-Erased-Strokes.md
+      status: done
+      parent: FEAT-0009
+    TASK-0176:
+      file: docs/features/one-working-page/plan/tasks/TASK-0176-Two-Small-Faults-The-Random-Changes-Found-Are-Gone.md
+      status: done
+      parent: FEAT-0009
+    TASK-0174:
+      file: docs/features/one-working-page/plan/tasks/TASK-0174-A-Slant-Leaves-No-Specks-At-The-Old-Corners.md
+      status: done
+      parent: FEAT-0009
+    TASK-0173:
+      file: docs/features/one-working-page/plan/tasks/TASK-0173-A-Border-Moves-With-Several-Panels-On-One-Side.md
+      status: done
+      parent: FEAT-0009
+    TASK-0172:
+      file: docs/features/one-working-page/plan/tasks/TASK-0172-No-Thin-Line-Of-An-Old-Border-Stays-In-An-Opening.md
+      status: done
+      parent: FEAT-0009
+    TASK-0171:
+      file: docs/features/one-working-page/plan/tasks/TASK-0171-Smooth-Icons-And-An-Arrow-In-The-Middle-Of-Its-Button.md
+      status: done
+      parent: FEAT-0009
+    TASK-0169:
+      file: docs/features/one-working-page/plan/tasks/TASK-0169-A-Slanted-Line-Can-Be-Moved-After-Other-Lines-Were-Moved.md
+      status: done
+      parent: FEAT-0009
+    TASK-0170:
+      file: docs/features/one-working-page/plan/tasks/TASK-0170-Page-Set-Up-Without-A-Message-At-Its-Foot-And-A-Better-Place-For-The-Button.md
+      status: done
+      parent: FEAT-0009
+    TASK-0168:
+      file: docs/features/one-working-page/plan/tasks/TASK-0168-The-Front-Page-Scrolls-On-A-Smaller-Supernote.md
+      status: done
+      parent: FEAT-0009
+    TASK-0167:
+      file: docs/features/one-working-page/plan/tasks/TASK-0167-The-Front-Page-Lines-Up-And-Does-Not-Jump.md
+      status: done
+      parent: FEAT-0009
+    TASK-0166:
+      file: docs/features/one-working-page/plan/tasks/TASK-0166-Only-The-Button-Changes-The-Values-For-New-Pages.md
+      status: done
+      parent: FEAT-0009
+    TASK-0165:
+      file: docs/features/one-working-page/plan/tasks/TASK-0165-A-Moved-Line-Leaves-No-White-In-A-Selected-Panel.md
+      status: done
+      parent: FEAT-0009
+    TASK-0164:
+      file: docs/features/one-working-page/plan/tasks/TASK-0164-Page-Set-Up-Shows-This-Page-And-New-Pages.md
+      status: done
+      parent: FEAT-0009
+    TASK-0163:
+      file: docs/features/one-working-page/plan/tasks/TASK-0163-The-Settings-Are-Kept-With-The-Page-And-The-Note.md
+      status: done
+      parent: FEAT-0009
+    TASK-0162:
+      file: docs/features/one-working-page/plan/tasks/TASK-0162-Margins-And-Gaps-Are-Set-To-The-Pixel.md
+      status: done
+      parent: FEAT-0009
+    TASK-0161:
+      file: docs/features/one-working-page/plan/tasks/TASK-0161-A-Straight-Line-Snaps-To-The-End-Of-A-Slanted-Gap.md
+      status: done
+      parent: FEAT-0009
+    TASK-0160:
+      file: docs/features/one-working-page/plan/tasks/TASK-0160-The-Old-Place-Of-A-Dragged-Line-Shows-No-White.md
+      status: superseded
+      parent: FEAT-0009
+    TASK-0159:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0159-The-Picture-Check-Allows-Every-Soft-Edge-Of-The-Old-Template.md
+      status: done
+      parent: FEAT-0007
+    TASK-0158:
+      file: docs/features/one-working-page/plan/tasks/TASK-0158-A-Cut-Made-In-One-Go-Is-Held-Per-Selected-Panel.md
+      status: done
+      parent: FEAT-0009
+    TASK-0157:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0157-Template-Compares-Pages-Without-Long-Waits.md
+      status: done
+      parent: FEAT-0007
+    TASK-0156:
+      file: docs/features/one-working-page/plan/tasks/TASK-0156-Draw-Stops-When-Another-Page-Is-Open-After-An-Interruption.md
+      status: done
+      parent: FEAT-0009
+    TASK-0155:
+      file: docs/features/one-working-page/plan/tasks/TASK-0155-The-Lasso-Button-Panel-Goes.md
+      status: done
+      parent: FEAT-0009
+    TASK-0151:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0151-The-Drawing-Is-Copied-Without-A-Tap-In-The-Lasso-Menu.md
+      status: done
+      parent: FEAT-0007
+    TASK-0152:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0152-The-Picture-Check-Allows-The-Edge-Of-An-Old-Border.md
+      status: done
+      parent: FEAT-0007
+    TASK-0153:
+      file: docs/features/one-working-page/plan/tasks/TASK-0153-Lines-Held-Together-Also-After-A-Move-And-Beside-Selected-Panels.md
+      status: done
+      parent: FEAT-0009
+    TASK-0154:
+      file: docs/features/one-working-page/plan/tasks/TASK-0154-Templates-And-Messages-On-The-Front-Page.md
+      status: done
+      parent: FEAT-0009
+    TASK-0145:
+      file: docs/features/one-working-page/plan/tasks/TASK-0145-A-Hidden-Template-Is-Not-Used-For-Panels.md
+      status: done
+      parent: FEAT-0009
+    TASK-0146:
+      file: docs/features/one-working-page/plan/tasks/TASK-0146-No-Border-Runs-Over-A-New-Gap.md
+      status: done
+      parent: FEAT-0009
+    TASK-0147:
+      file: docs/features/one-working-page/plan/tasks/TASK-0147-Lines-In-Line-Are-Held-As-One.md
+      status: done
+      parent: FEAT-0009
+    TASK-0148:
+      file: docs/features/one-working-page/plan/tasks/TASK-0148-Slanted-Lines-Snap.md
+      status: done
+      parent: FEAT-0009
+    TASK-0149:
+      file: docs/features/one-working-page/plan/tasks/TASK-0149-The-Settings-Look-Like-The-Other-Plugins.md
+      status: done
+      parent: FEAT-0009
+    TASK-0150:
+      file: docs/features/one-working-page/plan/tasks/TASK-0150-Draw-Checks-Where-Its-Lines-Ended.md
+      status: done
+      parent: FEAT-0009
+    TASK-0144:
+      file: docs/features/one-working-page/plan/tasks/TASK-0144-A-Dialog-Says-When-Draw-Did-Not-Finish.md
+      status: done
+      parent: FEAT-0009
+    TASK-0137:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0137-The-Copied-Page-Gets-No-Empty-Panel-Layer.md
+      status: done
+      parent: FEAT-0007
+    TASK-0138:
+      file: docs/features/one-working-page/plan/tasks/TASK-0138-Slanted-Borders-Of-A-Template-Are-Found.md
+      status: done
+      parent: FEAT-0009
+    TASK-0139:
+      file: docs/features/one-working-page/plan/tasks/TASK-0139-A-Selected-Line-Follows-The-Panels-As-They-Are-Now.md
+      status: done
+      parent: FEAT-0009
+    TASK-0140:
+      file: docs/features/one-working-page/plan/tasks/TASK-0140-Snap-Takes-The-Whole-Gap-First-And-Knows-More-Places.md
+      status: done
+      parent: FEAT-0009
+    TASK-0141:
+      file: docs/features/one-working-page/plan/tasks/TASK-0141-The-Numbers-Show-X-And-Y-And-Move-The-Whole-Line.md
+      status: done
+      parent: FEAT-0009
+    TASK-0142:
+      file: docs/features/one-working-page/plan/tasks/TASK-0142-The-Row-Panels-Says-What-It-Is-For.md
+      status: superseded
+      parent: FEAT-0009
+    TASK-0143:
+      file: docs/features/remember-settings/plan/tasks/TASK-0143-The-Last-Settings-Come-Back.md
+      status: done
+      parent: FEAT-0006
+    TASK-0136:
+      file: docs/features/one-working-page/plan/tasks/TASK-0136-The-Warning-Says-To-Hide-The-Background-Layer.md
+      status: done
+      parent: FEAT-0009
+    TASK-0135:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0135-Template-Adds-A-Page-Only-When-The-Panels-Change.md
+      status: done
+      parent: FEAT-0007
+    TASK-0134:
+      file: docs/features/one-working-page/plan/tasks/TASK-0134-Layer-On-Top-Can-Draw-On-A-New-White-Page.md
+      status: cancelled
+      parent: FEAT-0009
+    TASK-0132:
+      file: docs/features/one-working-page/plan/tasks/TASK-0132-Draw-Always-Closes-The-Screen.md
+      status: done
+      parent: FEAT-0009
+    TASK-0133:
+      file: docs/features/one-working-page/plan/tasks/TASK-0133-The-Band-Shows-A-Warning-Sign.md
+      status: done
+      parent: FEAT-0009
+    TASK-0131:
+      file: docs/features/one-working-page/plan/tasks/TASK-0131-Layer-On-Top-Lays-No-White-Inside-A-Panel.md
+      status: done
+      parent: FEAT-0009
+    TASK-0128:
+      file: docs/features/one-working-page/plan/tasks/TASK-0128-After-Start-Again-The-Page-Opens-With-Its-Panels.md
+      status: done
+      parent: FEAT-0009
+    TASK-0130:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0130-The-Users-Own-Panel-Lines-Go-Into-The-New-Template.md
+      status: done
+      parent: FEAT-0007
+    TASK-0129:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0129-A-Straight-Line-Of-The-User-Does-Not-Stop-Update-This-Page.md
+      status: done
+      parent: FEAT-0007
+    TASK-0126:
+      file: docs/features/one-working-page/plan/tasks/TASK-0126-Layer-On-Top-Holds-Every-Border-Of-The-Page.md
+      status: done
+      parent: FEAT-0009
+    TASK-0127:
+      file: docs/features/one-working-page/plan/tasks/TASK-0127-With-Template-The-Panel-Layer-Lies-Just-Above-The-Background.md
+      status: done
+      parent: FEAT-0009
+    TASK-0124:
+      file: docs/features/one-working-page/plan/tasks/TASK-0124-No-White-Strip-Shows-Inside-A-Panel.md
+      status: done
+      parent: FEAT-0009
+    TASK-0125:
+      file: docs/features/one-working-page/plan/tasks/TASK-0125-The-Panels-Drawn-With-Straight-Lines-Are-Found.md
+      status: done
+      parent: FEAT-0009
+    TASK-0123:
+      file: docs/features/panel-outlines/plan/tasks/TASK-0123-The-Tests-Have-A-Time-Limit-And-Keep-To-It.md
+      status: done
+      parent: FEAT-0011
+    TASK-0120:
+      file: docs/features/one-working-page/plan/tasks/TASK-0120-A-Clear-Choice-Between-A-Panel-Layer-And-A-Template.md
+      status: done
+      parent: FEAT-0009
+    TASK-0121:
+      file: docs/features/one-working-page/plan/tasks/TASK-0121-The-Panel-Layer-Lies-On-Top-With-White-Gaps.md
+      status: done
+      parent: FEAT-0009
+    TASK-0122:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0122-Save-The-Page-As-A-Template-With-Its-Own-Name.md
+      status: done
+      parent: FEAT-0007
+    TASK-0119:
+      file: docs/features/one-working-page/plan/tasks/TASK-0119-The-Four-Side-Buttons-Go.md
+      status: done
+      parent: FEAT-0009
+    TASK-0116:
+      file: docs/features/one-working-page/plan/tasks/TASK-0116-A-Side-At-The-Page-Edge-Can-Be-Dragged-Back.md
+      status: done
+      parent: FEAT-0009
+    TASK-0117:
+      file: docs/features/one-working-page/plan/tasks/TASK-0117-A-Panel-Without-A-Border-Keeps-Its-Exact-Shape.md
+      status: done
+      parent: FEAT-0009
+    TASK-0118:
+      file: docs/features/one-working-page/plan/tasks/TASK-0118-Snap-Shows-That-A-Line-Snapped.md
+      status: done
+      parent: FEAT-0009
+    TASK-0115:
+      file: docs/features/panel-outlines/plan/tasks/TASK-0115-The-Comparison-Run-Takes-Minutes-Instead-Of-Half-An-Hour.md
+      status: done
+      parent: FEAT-0011
+    TASK-0114:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0114-Update-This-Page-Carries-The-Drawing-With-Stickers.md
+      status: done
+      parent: FEAT-0007
+    TASK-0112:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0112-Update-This-Page-Finishes-On-Ordinary-Pages.md
+      status: done
+      parent: FEAT-0007
+    TASK-0113:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0113-Remove-The-Old-Page-Again-Before-The-Release.md
+      status: done
+      parent: FEAT-0007
+    TASK-0101:
+      file: docs/features/one-working-page/plan/tasks/TASK-0101-Select-All-And-Deselect-All-Are-Two-Buttons.md
+      status: done
+      parent: FEAT-0009
+    TASK-0102:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0102-No-Template-Name-Shows-When-The-Template-Is-Not-Saved.md
+      status: done
+      parent: FEAT-0007
+    TASK-0103:
+      file: docs/features/one-working-page/plan/tasks/TASK-0103-Layout-Can-Always-Be-Used-And-Replaces-The-Page.md
+      status: done
+      parent: FEAT-0009
+    TASK-0104:
+      file: docs/features/one-working-page/plan/tasks/TASK-0104-Snap-Puts-A-Line-In-Line-With-A-Border-Of-Another-Panel.md
+      status: done
+      parent: FEAT-0009
+    TASK-0105:
+      file: docs/features/one-working-page/plan/tasks/TASK-0105-An-Outer-Border-Can-Be-Slanted-And-A-Slanted-One-Moved.md
+      status: done
+      parent: FEAT-0009
+    TASK-0106:
+      file: docs/features/one-working-page/plan/tasks/TASK-0106-A-New-Line-Cuts-Every-Panel-When-None-Is-Selected.md
+      status: done
+      parent: FEAT-0009
+    TASK-0107:
+      file: docs/features/one-working-page/plan/tasks/TASK-0107-A-Moved-Border-Takes-The-Borders-In-Line-With-It-Along.md
+      status: done
+      parent: FEAT-0009
+    TASK-0108:
+      file: docs/features/one-working-page/plan/tasks/TASK-0108-A-Panel-Without-A-Border-Can-Still-Be-Used.md
+      status: done
+      parent: FEAT-0009
+    TASK-0109:
+      file: docs/features/one-working-page/plan/tasks/TASK-0109-A-Row-Sides-Turns-Single-Borders-On-And-Off.md
+      status: superseded
+      parent: FEAT-0009
+    TASK-0110:
+      file: docs/features/one-working-page/plan/tasks/TASK-0110-The-Plugin-Writes-Its-Log-To-A-File.md
+      status: cancelled
+      parent: FEAT-0009
+    TASK-0111:
+      file: docs/features/supernotes-look/plan/tasks/TASK-0111-The-Toolbar-Gets-Redesigned-Icons-And-A-New-Order.md
+      status: done
+      parent: FEAT-0012
+    TASK-0100:
+      file: docs/features/one-working-page/plan/tasks/TASK-0100-A-Border-Ends-On-The-Middle-Of-The-Border-It-Meets.md
+      status: done
+      parent: FEAT-0009
+    TASK-0097:
+      file: docs/features/supernotes-look/plan/tasks/TASK-0097-Every-Page-Takes-The-Shared-Title-Bar-Message-Band-And-Sizes.md
+      status: done
+      parent: FEAT-0012
+    TASK-0098:
+      file: docs/features/one-working-page/plan/tasks/TASK-0098-The-Working-Page-Has-A-Toolbar-Of-Icons-And-Two-Rows-Under-The-Picture.md
+      status: done
+      parent: FEAT-0009
+    TASK-0099:
+      file: docs/features/supernotes-look/plan/tasks/TASK-0099-A-Help-Page-Names-Every-Icon.md
+      status: done
+      parent: FEAT-0012
+    TASK-0096:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0096-The-Clean-Up-After-A-Failed-Page-Replacement-Finds-The-Added-Page-Only-By-Its-Position.md
+      status: done
+      parent: FEAT-0007
+    TASK-0095:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0095-Draw-As-Template-Starts-On-Update-This-Page.md
+      status: done
+      parent: FEAT-0007
+    TASK-0094:
+      file: docs/features/one-working-page/plan/tasks/TASK-0094-The-Space-Under-The-Picture-Has-Two-Rows-And-The-Layer-To-Draw-On.md
+      status: superseded
+      parent: FEAT-0009
+    TASK-0092:
+      file: docs/features/one-working-page/plan/tasks/TASK-0092-The-Working-Page-Is-Usable-About-4-s-After-The-Plugin-Opens.md
+      status: done
+      parent: FEAT-0009
+    TASK-0091:
+      file: docs/features/one-working-page/plan/tasks/TASK-0091-One-Button-Selects-Or-Unselects-Every-Panel.md
+      status: superseded
+      parent: FEAT-0009
+    TASK-0085:
+      file: docs/features/one-working-page/plan/tasks/TASK-0085-A-Press-On-A-Real-Page-Takes-Seconds-On-The-Tablet.md
+      status: done
+      parent: FEAT-0009
+    TASK-0079:
+      file: docs/features/panel-outlines/plan/tasks/TASK-0079-A-Test-Compares-Old-And-New-Planning.md
+      status: done
+      parent: FEAT-0011
+    TASK-0080:
+      file: docs/features/panel-outlines/plan/tasks/TASK-0080-Taps-And-The-Selection-Use-Kept-Outlines.md
+      status: done
+      parent: FEAT-0011
+    TASK-0081:
+      file: docs/features/panel-outlines/plan/tasks/TASK-0081-A-Line-Grid-And-Layout-Work-On-Outlines.md
+      status: done
+      parent: FEAT-0011
+    TASK-0082:
+      file: docs/features/panel-outlines/plan/tasks/TASK-0082-Moving-And-Slanting-A-Border-Work-On-Outlines.md
+      status: done
+      parent: FEAT-0011
+    TASK-0083:
+      file: docs/features/panel-outlines/plan/tasks/TASK-0083-Merge-Remove-Style-And-Start-Again-Work-On-Outlines.md
+      status: done
+      parent: FEAT-0011
+    TASK-0084:
+      file: docs/features/panel-outlines/plan/tasks/TASK-0084-Planning-Stops-Rebuilding-Pixels-And-The-Old-Way-Goes.md
+      status: deferred
+    TASK-0078:
+      file: docs/features/one-working-page/plan/tasks/TASK-0078-An-End-Grip-Snaps-The-Line-Back-To-Straight.md
+      status: done
+      parent: FEAT-0009
+    TASK-0086:
+      file: docs/features/one-working-page/plan/tasks/TASK-0086-The-Line-To-Add-Follows-The-Pen-And-Is-Cut-When-The-Pen-Lifts.md
+      status: done
+      parent: FEAT-0009
+    TASK-0087:
+      file: docs/features/one-working-page/plan/tasks/TASK-0087-A-Moved-Line-Is-Refused-Because-Of-A-Selected-Panel-It-Never-Cut.md
+      status: done
+      parent: FEAT-0009
+    TASK-0088:
+      file: docs/features/one-working-page/plan/tasks/TASK-0088-A-Border-Width-Pick-On-One-Panel-Changes-Panels-That-Are-Not-Selected.md
+      status: done
+      parent: FEAT-0009
+    TASK-0089:
+      file: docs/features/one-working-page/plan/tasks/TASK-0089-Draw-Checks-That-Its-Lines-Landed-On-The-Chosen-Layer.md
+      status: done
+      parent: FEAT-0009
+    TASK-0076:
+      file: docs/features/one-working-page/plan/tasks/TASK-0076-The-Working-Page-Answers-A-Tap-Quickly.md
+      status: superseded
+      parent: FEAT-0009
+    TASK-0077:
+      file: docs/features/one-working-page/plan/tasks/TASK-0077-Selection-Buttons-Sit-Directly-Under-The-Picture.md
+      status: superseded
+      parent: FEAT-0009
+    TASK-0068:
+      file: docs/features/partly-erased-strokes/plan/tasks/TASK-0068-Measure-Which-Calls-Keep-The-Hidden-Strokes.md
+      status: done
+      parent: FEAT-0010
+    TASK-0069:
+      file: docs/features/partly-erased-strokes/plan/tasks/TASK-0069-Draw-Keeps-The-Hidden-Strokes.md
+      status: deferred
+      phase: "PHASE-0005"
+    TASK-0070:
+      file: docs/features/partly-erased-strokes/plan/tasks/TASK-0070-Take-The-Shared-Code-That-Reads-The-Note-File.md
+      status: done
+      parent: FEAT-0010
+    TASK-0071:
+      file: docs/features/partly-erased-strokes/plan/tasks/TASK-0071-Device-Steps-That-Rebuild-A-Partly-Erased-Stroke.md
+      status: deferred
+      phase: "PHASE-0005"
+    TASK-0072:
+      file: docs/features/partly-erased-strokes/plan/tasks/TASK-0072-Clear-Removes-Partly-Erased-Strokes.md
+      status: deferred
+      phase: "PHASE-0005"
+    TASK-0093:
+      file: docs/features/partly-erased-strokes/plan/tasks/TASK-0093-Clear-Drawing-Cuts-Strokes-At-The-Panel-Border.md
+      status: deferred
+      phase: "PHASE-0005"
+    TASK-0073:
+      file: docs/features/partly-erased-strokes/plan/tasks/TASK-0073-Update-This-Page-Copies-Rebuilt-Strokes.md
+      status: superseded
+      parent: FEAT-0010
+    TASK-0074:
+      file: docs/features/partly-erased-strokes/plan/tasks/TASK-0074-The-Clean-Up-Cuts-Partly-Erased-Strokes.md
+      status: deferred
+      phase: "PHASE-0005"
+    TASK-0075:
+      file: docs/features/partly-erased-strokes/plan/tasks/TASK-0075-Walk-Partly-Erased-Strokes-On-The-Supernote.md
+      status: deferred
+      phase: "PHASE-0005"
+    TASK-0067:
+      file: docs/features/one-working-page/plan/tasks/TASK-0067-Slanted-Template-Borders-Work-Like-Own-Lines.md
+      status: done
+      parent: FEAT-0009
+    TASK-0054:
+      file: docs/features/one-working-page/plan/tasks/TASK-0054-Thin-Straight-Lines-On-Layers-Are-Not-Borders.md
+      status: done
+      parent: FEAT-0009
+    TASK-0055:
+      file: docs/features/one-working-page/plan/tasks/TASK-0055-Panel-Layers-Start-On-Template-And-Own-Lines.md
+      status: done
+      parent: FEAT-0009
+    TASK-0056:
+      file: docs/features/one-working-page/plan/tasks/TASK-0056-A-New-Page-Is-A-Page-With-No-Closed-Panel.md
+      status: done
+      parent: FEAT-0009
+    TASK-0057:
+      file: docs/features/one-working-page/plan/tasks/TASK-0057-A-Line-Runs-Across-Every-Selected-Panel.md
+      status: done
+      parent: FEAT-0009
+    TASK-0058:
+      file: docs/features/one-working-page/plan/tasks/TASK-0058-Planned-Changes-Keep-What-Was-Asked.md
+      status: done
+      parent: FEAT-0009
+    TASK-0059:
+      file: docs/features/one-working-page/plan/tasks/TASK-0059-A-Selected-Line-Moves-Slants-And-Shows-Its-Numbers.md
+      status: done
+      parent: FEAT-0009
+    TASK-0060:
+      file: docs/features/one-working-page/plan/tasks/TASK-0060-A-Drawn-Border-Moves-Or-Goes-Like-A-Planned-Line.md
+      status: done
+      parent: FEAT-0009
+    TASK-0061:
+      file: docs/features/one-working-page/plan/tasks/TASK-0061-Grid-Layout-And-Settings-Follow-The-Selection.md
+      status: done
+      parent: FEAT-0009
+    TASK-0062:
+      file: docs/features/one-working-page/plan/tasks/TASK-0062-Start-Again-Plans-An-Empty-Page.md
+      status: done
+      parent: FEAT-0009
+    TASK-0063:
+      file: docs/features/one-working-page/plan/tasks/TASK-0063-The-Template-Leaves-The-Old-Background-Out-After-Start-Again.md
+      status: done
+      parent: FEAT-0009
+    TASK-0064:
+      file: docs/features/one-working-page/plan/tasks/TASK-0064-Lines-Are-Added-And-Gripped-On-The-Page-Picture.md
+      status: done
+      parent: FEAT-0009
+    TASK-0065:
+      file: docs/features/one-working-page/plan/tasks/TASK-0065-One-Column-With-Tools-Settings-And-Page-Set-Up.md
+      status: done
+      parent: FEAT-0009
+    TASK-0066:
+      file: docs/features/one-working-page/plan/tasks/TASK-0066-The-Split-And-Edit-Pages-Go.md
+      status: done
+      parent: FEAT-0009
+    TASK-0045:
+      file: docs/features/one-main-page/plan/tasks/TASK-0045-Border-Width-No-Longer-Offers-3-px.md
+      status: done
+      parent: FEAT-0004
+    TASK-0046:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0046-Rules-For-Making-The-Page-Template.md
+      status: done
+      parent: FEAT-0007
+    TASK-0047:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0047-Device-Steps-That-Make-The-Page-Template.md
+      status: done
+      parent: FEAT-0007
+    TASK-0048:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0048-Draw-As-Template-On-The-Main-Page.md
+      status: done
+      parent: FEAT-0007
+    TASK-0090:
+      file: docs/features/panels-as-template/plan/tasks/TASK-0090-The-Made-Template-Stays-In-The-Plugins-Own-Folder.md
+      status: done
+      parent: FEAT-0007
+    TASK-0049:
+      file: docs/features/clean-up-outside-panels/plan/tasks/TASK-0049-Measure-Many-Strokes-In-One-Press-With-No-Screen.md
+      status: deferred
+      phase: "PHASE-0005"
+    TASK-0050:
+      file: docs/features/clean-up-outside-panels/plan/tasks/TASK-0050-Rules-That-Cut-Strokes-At-The-Panel-Borders.md
+      status: done
+      parent: FEAT-0008
+    TASK-0051:
+      file: docs/features/clean-up-outside-panels/plan/tasks/TASK-0051-Clean-Up-Settings-On-The-Main-Page.md
+      status: deferred
+      phase: "PHASE-0005"
+    TASK-0052:
+      file: docs/features/clean-up-outside-panels/plan/tasks/TASK-0052-Clean-Up-Panels-Button-Cleans-The-Whole-Page.md
+      status: deferred
+      phase: "PHASE-0005"
+    TASK-0053:
+      file: docs/features/clean-up-outside-panels/plan/tasks/TASK-0053-Lasso-Button-Cleans-The-Lassoed-Strokes.md
+      status: deferred
+      phase: "PHASE-0005"
+    TASK-0037:
+      file: docs/features/change-drawn-panels/plan/tasks/TASK-0037-Split-And-Merge-Panels-With-Slanted-Sides.md
+      status: done
+      parent: FEAT-0005
+    TASK-0038:
+      file: docs/features/change-drawn-panels/plan/tasks/TASK-0038-Cuts-Snap-And-Show-Their-Position.md
+      status: superseded
+      parent: FEAT-0005
+    TASK-0039:
+      file: docs/features/change-drawn-panels/plan/tasks/TASK-0039-Edit-Page-And-Remove-Takes-Borders-Off.md
+      status: superseded
+      parent: FEAT-0005
+    TASK-0040:
+      file: docs/features/change-drawn-panels/plan/tasks/TASK-0040-Border-Style-Changes-Drawn-Borders.md
+      status: superseded
+      parent: FEAT-0005
+    TASK-0041:
+      file: docs/features/change-drawn-panels/plan/tasks/TASK-0041-Move-Border-With-The-Panel-Across-Following.md
+      status: superseded
+      parent: FEAT-0005
+    TASK-0042:
+      file: docs/features/change-drawn-panels/plan/tasks/TASK-0042-To-Page-Edge-Pushes-One-Side-Out.md
+      status: superseded
+      parent: FEAT-0005
+    TASK-0043:
+      file: docs/features/change-drawn-panels/plan/tasks/TASK-0043-New-Panel-Drags-A-Rectangle-Anywhere.md
+      status: cancelled
+      parent: FEAT-0005
+    TASK-0044:
+      file: docs/features/change-drawn-panels/plan/tasks/TASK-0044-Cover-Gaps-Lays-White-Over-The-Gaps.md
+      status: cancelled
+      parent: FEAT-0005
+    TASK-0033:
+      file: docs/features/one-main-page/plan/tasks/TASK-0033-Page-Edge-Shows-On-Every-Page.md
+      status: done
+      parent: FEAT-0004
+    TASK-0034:
+      file: docs/features/one-main-page/plan/tasks/TASK-0034-Border-Colour-Shows-Grey-Squares.md
+      status: done
+      parent: FEAT-0004
+    TASK-0035:
+      file: docs/features/one-main-page/plan/tasks/TASK-0035-Settings-Sit-Beside-The-Page-Picture.md
+      status: superseded
+      parent: FEAT-0004
+    TASK-0036:
+      file: docs/features/one-main-page/plan/tasks/TASK-0036-Manual-Cuts-Marked-Selection-And-Both-Directions.md
+      status: superseded
+      parent: FEAT-0004
+    TASK-0032:
+      file: docs/features/one-main-page/plan/tasks/TASK-0032-Thin-Template-Lines-Are-Not-Panel-Borders.md
+      status: done
+      parent: FEAT-0004
+    TASK-0031:
+      file: docs/features/one-main-page/plan/tasks/TASK-0031-Border-Width-Offers-Same-As-The-Template.md
+      status: done
+      parent: FEAT-0004
+    TASK-0026:
+      file: docs/features/one-main-page/plan/tasks/TASK-0026-Merge-Lines-Line-Up-With-The-Borders-They-Meet.md
+      status: done
+      parent: FEAT-0004
+    TASK-0027:
+      file: docs/features/one-main-page/plan/tasks/TASK-0027-Empty-Page-Shows-Its-Outline-And-A-Dashed-Panel-Area.md
+      status: done
+      parent: FEAT-0004
+    TASK-0028:
+      file: docs/features/one-main-page/plan/tasks/TASK-0028-Margins-Row-Moves-To-The-Main-Page.md
+      status: superseded
+      parent: FEAT-0004
+    TASK-0029:
+      file: docs/features/one-main-page/plan/tasks/TASK-0029-Border-Colour-Picks-Black-Dark-Grey-Or-Light-Grey.md
+      status: done
+      parent: FEAT-0004
+    TASK-0030:
+      file: docs/features/one-main-page/plan/tasks/TASK-0030-Finer-Gaps-Side-By-Side-And-One-Above-The-Other.md
+      status: done
+      parent: FEAT-0004
+    TASK-0025:
+      file: docs/features/one-main-page/plan/tasks/TASK-0025-Cut-Where-I-Tap-Takes-Several-Cuts-With-Draggable-Ends.md
+      status: superseded
+      parent: FEAT-0004
+    TASK-0023:
+      file: docs/features/one-main-page/plan/tasks/TASK-0023-Split-Page-Edits-One-Pending-Split-With-Reset.md
+      status: superseded
+      parent: FEAT-0004
+    TASK-0024:
+      file: docs/features/one-main-page/plan/tasks/TASK-0024-Four-Page-Margins-Top-Left-Bottom-Right.md
+      status: superseded
+      parent: FEAT-0004
+    TASK-0021:
+      file: docs/features/one-main-page/plan/tasks/TASK-0021-Find-Why-White-Marks-Land-Bigger-Than-Planned.md
+      status: done
+      parent: FEAT-0004
+    TASK-0022:
+      file: docs/features/one-main-page/plan/tasks/TASK-0022-Layer-Row-Picks-From-A-Drop-Down.md
+      status: superseded
+      parent: FEAT-0004
+    TASK-0020:
+      file: docs/features/one-main-page/plan/tasks/TASK-0020-Own-Panels-Are-Redrawn-Not-Covered-With-White-Marks.md
+      status: done
+      parent: FEAT-0004
+    TASK-0016:
+      file: docs/features/one-main-page/plan/tasks/TASK-0016-Rules-For-Planned-Splits-And-Merges.md
+      status: done
+      parent: FEAT-0004
+    TASK-0017:
+      file: docs/features/one-main-page/plan/tasks/TASK-0017-Draw-Puts-In-Black-Lines-White-Marks-And-Planned-Clears.md
+      status: done
+      parent: FEAT-0004
+    TASK-0018:
+      file: docs/features/one-main-page/plan/tasks/TASK-0018-Main-Page-Split-Page-And-Clear-Page.md
+      status: done
+      parent: FEAT-0004
+    TASK-0019:
+      file: docs/features/one-main-page/plan/tasks/TASK-0019-Run-The-Main-Page-On-The-Supernote.md
+      status: superseded
+      parent: FEAT-0004
+    TASK-0015:
+      file: docs/features/comic-panels-first-version/plan/tasks/TASK-0015-Border-Width-Picks-From-A-Drop-Down.md
+      status: done
+      parent: FEAT-0001
+    TASK-0014:
+      file: docs/features/pick-a-panel/plan/tasks/TASK-0014-Take-The-Shared-Picker-File-With-A-Back-Icon-As-Big-As-Close.md
+      status: done
+      parent: FEAT-0002
+    TASK-0013:
+      file: docs/features/pick-a-panel/plan/tasks/TASK-0013-More-Below-In-Its-Own-Bar-Covers-No-Row.md
+      status: done
+      parent: FEAT-0002
+    TASK-0001:
+      file: docs/features/comic-panels-first-version/plan/tasks/TASK-0001-Build-The-First-Version.md
+      status: done
+      parent: FEAT-0001
+    TASK-0002:
+      file: docs/features/comic-panels-first-version/plan/tasks/TASK-0002-Run-It-On-The-Supernote.md
+      status: superseded
+      parent: FEAT-0001
+    TASK-0003:
+      file: docs/features/pick-a-panel/plan/tasks/TASK-0003-Shared-Files-And-Picker-Page.md
+      status: done
+      parent: FEAT-0002
+    TASK-0004:
+      file: docs/features/pick-a-panel/plan/tasks/TASK-0004-Clear-And-Split-From-The-Picked-Panel.md
+      status: done
+      parent: FEAT-0002
+    TASK-0005:
+      file: docs/features/pick-a-panel/plan/tasks/TASK-0005-Run-Pick-A-Panel-On-The-Supernote.md
+      status: superseded
+      parent: FEAT-0002
+    TASK-0006:
+      file: docs/features/pick-a-panel/plan/tasks/TASK-0006-Replace-And-Split-Find-Their-New-Lines.md
+      status: superseded
+      parent: FEAT-0002
+    TASK-0007:
+      file: docs/features/pick-a-panel/plan/tasks/TASK-0007-First-Tap-In-A-Panel-Answers-At-Once.md
+      status: done
+      parent: FEAT-0002
+    TASK-0008:
+      file: docs/features/pick-a-panel/plan/tasks/TASK-0008-Read-The-Template-In-Native-Code.md
+      status: done
+      parent: FEAT-0002
+    TASK-0009:
+      file: docs/features/pick-a-panel/plan/tasks/TASK-0009-Take-The-Shared-Picker-File-With-Its-New-Options.md
+      status: done
+      parent: FEAT-0002
+    TASK-0010:
+      file: docs/features/undo-a-drawing/plan/tasks/TASK-0010-Panels-Go-On-The-Page-As-One-Sticker.md
+      status: done
+      parent: FEAT-0003
+    TASK-0011:
+      file: docs/features/undo-a-drawing/plan/tasks/TASK-0011-Replace-And-Split-Take-Old-Lines-Away-With-The-Lasso.md
+      status: done
+      parent: FEAT-0003
+    TASK-0012:
+      file: docs/features/undo-a-drawing/plan/tasks/TASK-0012-Run-Undo-Of-A-Drawing-On-The-Supernote.md
+      status: cancelled
+      parent: FEAT-0003
+  issues:
+    ISS-0012:
+      file: "docs/issues/ISS-0012-The-Public-Notes-Hold-The-Owners-Words.md"
+      title: "The public notes hold the owner's words as quotes"
+      status: open
+      severity: medium
+      phase: "PHASE-0002"
+      owner: "agent:claude"
+      tasks: ["TASK-0221"]
+    ISS-0011:
+      file: "docs/issues/ISS-0011-Unused-Planner-Code-Stays-And-Npm-Test-Takes-Longer-Than-Its-Limit.md"
+      title: "Unused planner code stays in the repo, and npm test takes longer than its 60 s limit"
+      status: open
+      phase: "PHASE-0002"
+      owner: "agent:claude"
+      tasks: ["TASK-0217", "TASK-0222"]
+    ISS-0001:
+      file: "docs/issues/ISS-0001-Back-Button-Smaller-Than-Close-And-System-Back-Icon.md"
+      title: "The back button ‹ in the title bar is much smaller than ✕ and the Supernote's own back icon"
+      status: fixed
+      severity: low
+      component: "src/PanelPicker.tsx (TitleBar)"
+      tasks: ["TASK-0014"]
+    ISS-0002:
+      file: "docs/issues/ISS-0002-Panel-Layers-List-Needs-A-Better-Control.md"
+      title: "Panel layers opens a page of ticks for a choice of at most five layers"
+      status: deferred
+      severity: low
+      component: "src/PanelPicker.tsx (Panel layers sub-page)"
+      features: ["FEAT-0004"]
+    ISS-0003:
+      file: "docs/issues/ISS-0003-Comic-Cannot-Start-On-A-Page-With-Template-Lines.md"
+      title: "A comic cannot be started on a page whose template has lines, dots or a grid"
+      status: fixed
+      severity: medium
+      component: "src/edits.ts (emptyPagePanel, panelAtPoint)"
+      features: ["FEAT-0004", "FEAT-0009"]
+      tasks: ["TASK-0027", "TASK-0032", "TASK-0054", "TASK-0056"]
+    ISS-0004:
+      file: "docs/issues/ISS-0004-A-Page-Of-Panels-Cannot-Be-Used-Again.md"
+      title: "A page's panels cannot be saved and used again on another page"
+      status: fixed
+      severity: low
+      component: "src/layouts.ts (Layout), src/supernote.ts (device calls)"
+      features: ["FEAT-0005", "FEAT-0007"]
+    ISS-0005:
+      file: "docs/issues/ISS-0005-Two-Ways-Of-Drawing-A-Comic-Page-Wait-On-A-Choice.md"
+      title: "Two ways of drawing a comic page wait on the owner's choice of which to build for"
+      status: fixed
+      severity: medium
+      component: "Direction of the plugin: src/edits.ts (Edit page), src/clear.ts (Clear), src/supernote.ts (device calls)"
+      features: ["FEAT-0005", "FEAT-0007", "FEAT-0008"]
+    ISS-0006:
+      file: "docs/issues/ISS-0006-A-Line-Was-Left-Over-After-A-Draw.md"
+      title: "A line was left over on the page after a Draw"
+      status: deferred
+      severity: medium
+      component: "Not known; Draw (src/supernote.ts) or the planning rules (src/edits.ts)"
+      features: ["FEAT-0009"]
+      tasks: ["TASK-0110"]
+    ISS-0007:
+      file: "docs/issues/ISS-0007-A-Short-Thick-Piece-When-A-Side-Goes-To-The-Page-Edge.md"
+      title: "A short thick piece can show when a side is moved to the page edge"
+      status: fixed
+      severity: low
+      component: "src/edits.ts, src/cutOutlines.ts"
+      features: ["FEAT-0009"]
+      tasks: ["TASK-0158"]
+    ISS-0008:
+      file: "docs/issues/ISS-0008-A-Tap-In-The-Margin-May-Or-May-Not-Find-A-Panel.md"
+      title: "A tap in the margin can select a panel or not, depending on how the page was worked out"
+      status: fixed
+      severity: low
+      component: "src/edits.ts, src/cutOutlines.ts"
+      features: ["FEAT-0009"]
+      tasks: ["TASK-0158"]
+    ISS-0009:
+      file: "docs/issues/ISS-0009-Moving-A-Line-Of-A-Grid-Takes-Four-Seconds.md"
+      title: "Moving a line of a Grid takes about four seconds"
+      status: fixed
+      severity: medium
+      component: "src/requests.ts, src/edits.ts"
+      features: ["FEAT-0009"]
+      tasks: []
+  requirements: {}
+  phases:
+    PHASE-0001:
+      file: "docs/phases/PHASE-0001-Comic-Panels-1-0-Panels-On-One-Working-Page.md"
+      title: "Comic Panels 1.0.0: panels on one working page"
+      status: done
+      order: 1
+      goal: "A person can make a page of comic panels on a Supernote, change it until it looks right and put it on the note."
+    PHASE-0002:
+      file: "docs/phases/PHASE-0002-Comic-Panels-1-1-Sideways-Landscape-And-Quicker-Changes.md"
+      title: "Comic Panels 1.1: sideways, landscape notes and quicker changes"
+      status: active
+      order: 2
+      goal: "Comic Panels works however the tablet is held and whichever way the note was made, and a change shows without a wait."
+    PHASE-0003:
+      file: "docs/phases/PHASE-0003-Templates-And-Settings-At-Hand.md"
+      title: "Templates and settings at hand"
+      status: planned
+      order: 5
+      goal: "What a person has made or set once can be used again from the page they work on."
+    PHASE-0004:
+      file: "docs/phases/PHASE-0004-Colours-For-Borders-Gaps-And-Paper.md"
+      title: "Colours for borders, gaps and paper"
+      status: planned
+      order: 3
+      goal: "A person decides how light or dark each part of a comic page is."
+    PHASE-0005:
+      file: "docs/phases/PHASE-0005-Clearing-And-Cleaning-Up-Every-Kind-Of-Drawing.md"
+      title: "Clearing and cleaning up every kind of drawing"
+      status: planned
+      order: 6
+      goal: "A person can tidy a panel or a whole page without leftovers that have to be rubbed out by hand."
+    PHASE-0006:
+      file: "docs/phases/PHASE-0006-Reading-Pages-As-Spreads.md"
+      title: "Reading pages as spreads"
+      status: planned
+      order: 4
+      goal: "A person sees their own comic as a reader will, while still drawing it."
+  risks:
+    RISK-0017:
+      file: "docs/risks/RISK-0017-Stickers-On-A-Landscape-Page-Are-Measured-On-One-Manta-Only.md"
+      title: "On a landscape page a sticker may land in the wrong place, and only one Manta was measured"
+      status: open
+    RISK-0001:
+      file: "docs/risks/RISK-0001-Device-Calls-And-Clearing-Have-Not-Run-On-A-Supernote.md"
+      title: "The device calls and the clearing have not run on a Supernote"
+      status: open
+    RISK-0002:
+      file: "docs/risks/RISK-0002-Native-Template-Reader-In-The-Shared-Host.md"
+      title: "Native code for the template reader runs in the host that every plugin shares"
+      status: open
+    RISK-0003:
+      file: "docs/risks/RISK-0003-White-Marks-May-Leave-Part-Of-An-Old-Border-Showing.md"
+      title: "A white mark may leave part of an old border showing"
+      status: closed
+    RISK-0004:
+      file: "docs/risks/RISK-0004-Template-Line-Limits-May-Not-Fit-Real-Templates.md"
+      title: "The 4 px and 48 px limits for template lines may not fit the owner's real templates"
+      status: open
+    RISK-0005:
+      file: "docs/risks/RISK-0005-Covering-The-Gaps-In-White-May-Hide-Too-Much-Or-Too-Little.md"
+      title: "Covering the gaps in white may hide too much or too little, or make Draw slow"
+      status: open
+    RISK-0006:
+      file: "docs/risks/RISK-0006-Rewriting-A-Stroke-The-User-Partly-Erased-May-Make-It-Vanish.md"
+      title: "Rewriting a stroke the user partly erased may make it vanish"
+      status: open
+    RISK-0007:
+      file: "docs/risks/RISK-0007-Making-The-Template-Replaces-The-Page-And-Empties-Undo.md"
+      title: "Making the template replaces the page: undo is emptied, and items a copy does not keep could be lost"
+      status: closed
+    RISK-0008:
+      file: "docs/risks/RISK-0008-The-Clean-Up-Press-Changes-The-Note-With-No-Preview.md"
+      title: "The clean-up press changes the note with no preview, and cannot be undone"
+      status: open
+    RISK-0009:
+      file: "docs/risks/RISK-0009-Working-The-Plan-Out-Again-May-Be-Slow-On-The-Supernote.md"
+      title: "Working the plan out again may freeze the page for seconds"
+      status: closed
+    RISK-0010:
+      file: "docs/risks/RISK-0010-Old-And-New-Planning-May-Disagree-About-A-Change.md"
+      title: "Old and new planning may disagree about a change"
+      status: open
+    RISK-0011:
+      file: "docs/risks/RISK-0011-A-Layer-Made-In-The-Same-Draw-May-Not-Be-Opened.md"
+      title: "A layer made in the same Draw may not be opened, so the sticker lands on another layer"
+      status: closed
+    RISK-0012:
+      file: "docs/risks/RISK-0012-Opening-Reads-Run-Beside-The-Page-Picture.md"
+      title: "The opening reads the note beside the page picture and trusts one save"
+      status: open
+    RISK-0013:
+      file: "docs/risks/RISK-0013-A-Log-File-In-MyStyle-Holds-More-Than-The-User-Expects.md"
+      title: "A log file in MyStyle may hold more than the user expects, or get in the way there"
+      status: closed
+  tests:
+    TST-0001:
+      file: "docs/features/comic-panels-first-version/plan/tests/TST-0001-Unit-Tests.md"
+      title: "Unit tests"
+      status: active
+    TST-0002:
+      file: "docs/tests/acceptance/TST-0002-Comic-Panels-On-Device.md"
+      title: "Comic Panels on a Supernote"
+      status: retired
+    TST-0003:
+      file: "docs/tests/acceptance/TST-0003-Pick-A-Panel-On-Device.md"
+      title: "Pick a panel on a Supernote"
+      status: retired
+    TST-0004:
+      file: "docs/tests/acceptance/TST-0004-Template-Read-Natively-On-Device.md"
+      title: "Template read natively on a Supernote"
+      status: active
+    TST-0005:
+      file: "docs/tests/acceptance/TST-0005-Undo-A-Drawing-On-Device.md"
+      title: "Undo a drawing on a Supernote"
+      status: retired
+    TST-0006:
+      file: "docs/tests/acceptance/TST-0006-One-Main-Page-On-Device.md"
+      title: "One main page on a Supernote"
+      status: retired
+    TST-0007:
+      file: "docs/tests/acceptance/TST-0007-Changing-Drawn-Panels-On-Device.md"
+      title: "Changing drawn panels on a Supernote"
+      status: retired
+    TST-0008:
+      file: "docs/tests/acceptance/TST-0008-Panels-Become-The-Page-Template-On-Device.md"
+      title: "Panels become the page template on a Supernote"
+      status: active
+    TST-0009:
+      file: "docs/tests/acceptance/TST-0009-Clean-Up-Outside-The-Panels-On-Device.md"
+      title: "Clean up outside the panels on a Supernote"
+      status: retired
+    TST-0010:
+      file: "docs/tests/acceptance/TST-0010-One-Working-Page-On-Device.md"
+      title: "One working page on a Supernote"
+      status: active
+    TST-0011:
+      file: "docs/tests/acceptance/TST-0011-Partly-Erased-Strokes-On-Device.md"
+      title: "Partly erased strokes on a Supernote"
+      status: active
+    TST-0012:
+      file: "docs/tests/acceptance/TST-0012-Panel-Outlines-On-Device.md"
+      title: "Panel outlines on a Supernote"
+      status: active
+  releases:
+    REL-0001:
+      file: "docs/releases/REL-0001-v1.0.0.md"
+      title: "Comic Panels 1.0.0"
+      status: released
+    REL-0002:
+      file: "docs/releases/REL-0002-v1.1.0.md"
+      title: "Comic Panels 1.1.0"
+      status: released
+      version: "1.1.0"
+    REL-0003:
+      file: "docs/releases/REL-0003-v1.1.1.md"
+      title: "Comic Panels 1.1.1"
+      status: draft
+      version: "1.1.1"
+  workflows: {}
+  changes:
+    CHG-20261230-Small-Drawings-Get-Their-Template-And-New-Border-Pieces-Lie-Level:
+      file: "docs/changes/CHG-20261230-Small-Drawings-Get-Their-Template-And-New-Border-Pieces-Lie-Level.md"
+      title: "A page with a small drawing gets its template, and new border pieces lie level"
+      status: merged
+    CHG-20261230-A-Border-Over-A-Panel-Is-Refused-And-Nothing-Unproven-Is-Deleted:
+      file: "docs/changes/CHG-20261230-A-Border-Over-A-Panel-Is-Refused-And-Nothing-Unproven-Is-Deleted.md"
+      title: "A border that would lie over a panel is refused, saved values stay, and Draw deletes nothing unproven"
+      status: merged
+    CHG-20261230-A-Slant-Leaves-No-Specks-At-The-Old-Corners:
+      file: "docs/changes/CHG-20261230-A-Slant-Leaves-No-Specks-At-The-Old-Corners.md"
+      title: "Slanting a border leaves no specks at the old corners"
+      status: merged
+    CHG-20261230-Clear-Drawing-Says-How-Many-Partly-Erased-Strokes-Stay:
+      file: "docs/changes/CHG-20261230-Clear-Drawing-Says-How-Many-Partly-Erased-Strokes-Stay.md"
+      title: "\"Clear drawing\" says how many partly erased strokes stay"
+      status: merged
+    CHG-20261230-No-Thick-Piece-Of-Border-And-A-Margin-Tap-Finds-Its-Panel:
+      file: "docs/changes/CHG-20261230-No-Thick-Piece-Of-Border-And-A-Margin-Tap-Finds-Its-Panel.md"
+      title: "No short thick piece of border, and a tap in the margin finds its space every time"
+      status: merged
+    CHG-20261230-No-Thin-Line-Of-An-Old-Border-Stays-In-The-Template:
+      file: "docs/changes/CHG-20261230-No-Thin-Line-Of-An-Old-Border-Stays-In-The-Template.md"
+      title: "The template no longer keeps a thin line of an old border"
+      status: merged
+    CHG-20261229-Template-Keeps-Going-Cuts-Hold-Together-Templates-On-The-Front-Page:
+      file: "docs/changes/CHG-20261229-Template-Keeps-Going-Cuts-Hold-Together-Templates-On-The-Front-Page.md"
+      title: "0.0.48: \"Template\" allows the soft edge of an old border, cuts behave, Templates is on the front page"
+      status: merged
+    CHG-20261224-A-Border-Ends-On-The-Middle-Of-The-Border-It-Meets:
+      file: "docs/changes/CHG-20261224-A-Border-Ends-On-The-Middle-Of-The-Border-It-Meets.md"
+      title: "Panel corners have no black dot, and are slightly rounded"
+      status: merged
+    CHG-20261224-A-Help-Page-Names-Every-Icon:
+      file: "docs/changes/CHG-20261224-A-Help-Page-Names-Every-Icon.md"
+      title: "A round \"?\" opens a help page that names every icon"
+      status: merged
+    CHG-20261224-The-Tools-Are-A-Toolbar-Of-Icons:
+      file: "docs/changes/CHG-20261224-The-Tools-Are-A-Toolbar-Of-Icons.md"
+      title: "The tools are a toolbar of icons, and the layer is picked on its own page"
+      status: merged
+    CHG-20261224-Every-Page-Has-The-New-Title-Bar-And-Message-Band:
+      file: "docs/changes/CHG-20261224-Every-Page-Has-The-New-Title-Bar-And-Message-Band.md"
+      title: "Every page has the new title bar, one place for messages and larger rows"
+      status: merged
+    CHG-20261222-The-Split-And-Edit-Pages-Are-Gone:
+      file: "docs/changes/CHG-20261222-The-Split-And-Edit-Pages-Are-Gone.md"
+      title: "Version 0.0.16: the Split and Edit pages are gone, and one working page does their jobs"
+      status: merged
+    CHG-20261222-One-Working-Page-With-One-Column:
+      file: "docs/changes/CHG-20261222-One-Working-Page-With-One-Column.md"
+      title: "One working page: one column holds the tools, the settings and Page set-up"
+      status: merged
+    CHG-20261222-Lines-Are-Added-And-Gripped-On-The-Page-Picture:
+      file: "docs/changes/CHG-20261222-Lines-Are-Added-And-Gripped-On-The-Page-Picture.md"
+      title: "Lines are added, moved, slanted and removed on the main page's picture"
+      status: merged
+    CHG-20261222-After-Start-Again-The-New-Template-Leaves-The-Old-Background-Out:
+      file: "docs/changes/CHG-20261222-After-Start-Again-The-New-Template-Leaves-The-Old-Background-Out.md"
+      title: "After Start again, a new template leaves the old background out"
+      status: merged
+    CHG-20261222-Start-Again-Plans-An-Empty-Page:
+      file: "docs/changes/CHG-20261222-Start-Again-Plans-An-Empty-Page.md"
+      title: "A new button, Start again, plans an empty page in one press"
+      status: merged
+    CHG-20261222-Line-Settings-Follow-The-Selection:
+      file: "docs/changes/CHG-20261222-Line-Settings-Follow-The-Selection.md"
+      title: "Border width, Border colour and Gaps change the selected panels at once"
+      status: merged
+    CHG-20261222-Move-Border-Leaves-The-Neighbour-Closed:
+      file: "docs/changes/CHG-20261222-Move-Border-Leaves-The-Neighbour-Closed.md"
+      title: "Changing one panel's border no longer opens the panel beside it"
+      status: merged
+    CHG-20261222-Planned-Changes-Keep-What-Was-Asked:
+      file: "docs/changes/CHG-20261222-Planned-Changes-Keep-What-Was-Asked.md"
+      title: "Undo brings back the selection and ticks, and the plan remembers what was asked"
+      status: merged
+    CHG-20261222-A-Slanted-Side-Works-Whoever-Drew-It:
+      file: "docs/changes/CHG-20261222-A-Slanted-Side-Works-Whoever-Drew-It.md"
+      title: "A panel with a slanted side can be changed whoever drew that side"
+      status: merged
+    CHG-20261222-A-Page-With-No-Closed-Panel-Opens-As-One-Panel:
+      file: "docs/changes/CHG-20261222-A-Page-With-No-Closed-Panel-Opens-As-One-Panel.md"
+      title: "A page with no closed panel opens as one selected panel"
+      status: merged
+    CHG-20261222-Panel-Layers-Start-On-Template-And-Own-Lines:
+      file: "docs/changes/CHG-20261222-Panel-Layers-Start-On-Template-And-Own-Lines.md"
+      title: "Panel layers start on the template and layers with this plugin's lines"
+      status: merged
+    CHG-20261222-Thin-Straight-Lines-On-Layers-Are-Not-Borders:
+      file: "docs/changes/CHG-20261222-Thin-Straight-Lines-On-Layers-Are-Not-Borders.md"
+      title: "Straight lines under 4 px on a layer are no longer panel borders"
+      status: merged
+  decisions: {}
+  designs: {}
+
+metrics:
+  counts:
+    features_total: 20
+    features_done: 8
+    phases_total: 7
+    phases_done: 1
+    tasks_total: 222
+    tasks_done: 178
+    tests_total: 1
+    tests_passing: 0
+    tests_failing: 0
+    issues_open: 2
+    issues_triage: 0
+    risks_open: 13
+    releases_total: 3
+    decisions_total: 0

@@ -2,8 +2,9 @@
 import {sameGaps, sameMargins} from '../src/layouts';
 import {emptyPlan, planNow} from '../src/outlinePlan';
 import {readOutlines} from '../src/outlineRead';
-import {takeFromOutlines, takeFromPage} from '../src/pageNumbers';
+import {takeFromOutlines, takeFromPage, type Taken} from '../src/pageNumbers';
 import {emptyPlan as oldEmpty} from '../src/requests';
+import {fixed} from '../testing/fixed';
 import {pageFor} from '../testing/outlinePages';
 import type {PageSpec} from '../testing/randomPlans';
 
@@ -20,7 +21,7 @@ const PAGES: [string, PageSpec['panels']][] = [
 describe.each(['own', 'template'] as const)('a %s page', kind => {
   it.each(PAGES)('with %s', (_name, panels) => {
     const page = pageFor({kind, size: SIZE, margin: 60, panels, loose: null});
-    const old = takeFromPage(oldEmpty(page), START);
+    const old = fixed<Taken>('pageNumbersOutline', () => takeFromPage(oldEmpty(page), START));
     const now = takeFromOutlines(planNow(emptyPlan(readOutlines(page))).panels, SIZE, START);
     expect(now).toEqual(old);
   });

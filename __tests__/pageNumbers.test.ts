@@ -7,11 +7,13 @@ import {linePixels} from '../src/edits';
 import type {Point, Rect} from '../src/geometry';
 import {inkPixelsFromGrid} from '../src/inkPixels';
 import {layoutPanels, sameGaps, sameMargins, type Gaps, type Margins} from '../src/layouts';
-import {takeFromPage, widthChoice} from '../src/pageNumbers';
+import {takeFromOutlines, widthChoice} from '../src/pageNumbers';
 import {CELL, templateWalls, type CellGrid} from '../src/pixels';
 import {BORDER_COLOURS, BORDER_WIDTHS, SAME_AS_TEMPLATE, pageLinesFor, writeTag} from '../src/plan';
 import type {ReadElement} from '../src/panels';
-import {addRequest, borderOffDraft, emptyPlan, outlinesOf, pressWay, selectionOf, type Plan, type PlanPage} from '../src/requests';
+import {emptyPlan, panelAt, planNow, pressWay, type OutlinePlan} from '../src/outlinePlan';
+import {readOutlines, type PageToRead} from '../src/outlineRead';
+import {pressBorderOff} from '../src/outlineSettings';
 
 const SIZE = {width: 1404, height: 1872};
 const LAYERS = [{layerId: 0, name: 'Main Layer'}];
@@ -24,7 +26,7 @@ const boxLines = (r: Rect, w: number): Line[] => {
 };
 
 /** A page whose lines lie on a ticked layer: this plugin's lines, or the user's own straight lines. */
-function layerPage(lines: Line[], margins: Margins = START.margins): PlanPage {
+function layerPage(lines: Line[], margins: Margins = START.margins): PageToRead {
   const elements = lines.map(
     (l, ref): ReadElement => ({
       ref,
@@ -37,11 +39,11 @@ function layerPage(lines: Line[], margins: Margins = START.margins): PlanPage {
     }),
   );
   const page = pageLinesFor(null, SIZE, elements, new Set([0]), LAYERS);
-  return {walls: page.without(new Set()), lines: page, size: SIZE, margin: margins, planOn: 'outlines'};
+  return {walls: page.without(new Set()), lines: page, size: SIZE, margin: margins};
 }
 
 /** A template picture with these lines in it, each as the Supernote draws it (`linePixels`), read as the plugin reads one. */
-function templatePage(lines: Line[]): PlanPage {
+function templatePage(lines: Line[]): PageToRead {
   const fine = new Uint8Array(SIZE.width * SIZE.height);
   const paint = (x0: number, y0: number, x1: number, y1: number) => {
     for (let y = y0; y <= y1; y++) {
@@ -71,15 +73,12 @@ function templatePage(lines: Line[]): PlanPage {
   }
   const grid: CellGrid = {cols: SIZE.width, rows: SIZE.height, cell: 1, cells: fine};
   const page = pageLinesFor(templateWalls(grid, CELL), SIZE, [], new Set([0]), LAYERS);
-  return {walls: page.without(new Set()), lines: page, ink: inkPixelsFromGrid(grid), size: SIZE, margin: START.margins, planOn: 'outlines'};
+  return {walls: page.without(new Set()), lines: page, ink: inkPixelsFromGrid(grid), size: SIZE, margin: START.margins};
 }
 
-const opened = (page: PlanPage): Plan => {
-  const plan = emptyPlan(page);
-  outlinesOf(plan);
-  return plan;
-};
-const taken = (page: PlanPage) => takeFromPage(opened(page), START);
+const opened = (page: PageToRead): OutlinePlan => emptyPlan(readOutlines(page));
+const takenFrom = (plan: OutlinePlan, planned = false) => takeFromOutlines(planNow(plan).panels, SIZE, START, planned);
+const taken = (page: PageToRead) => takenFrom(opened(page));
 const layoutLines = (margins: Margins, gaps: Gaps, w: number, layout: 'grid2x2' | 'rows2' = 'grid2x2') => layoutPanels(SIZE, margins, gaps, layout).flatMap(r => boxLines(r, w));
 
 const MARGINS: Margins = {top: 87, left: 101, bottom: 143, right: 64};
@@ -100,8 +99,8 @@ describe('"Use for new pages" gives back the margins and gaps the page was made 
 
   it('a planned Grid', () => {
     const blank = layerPage([], MARGINS);
-    const done = pressWay(emptyPlan(blank), [{x: 700, y: 900}], {kind: 'layout', layout: 'grid2x2'}, {gaps: GAPS, units: 576, penColor: 0});
-    const got = takeFromPage(done.plan!, START);
+    const done = pressWay(opened(blank), [], {kind: 'layout', layout: 'grid2x2'}, {gaps: GAPS, units: 576, penColor: 0});
+    const got = takenFrom(done.plan, true);
     expect([got.margins, got.gaps]).toEqual([MARGINS, GAPS]);
   });
 
@@ -154,7 +153,7 @@ describe('"Use for new pages" gives back the margins and gaps the page was made 
     for (const w of [4, 9, 12]) {
       const old = layoutPanels(SIZE, MARGINS, GAPS, 'grid2x2');
       const page = templatePage(old.flatMap(r => boxLines(r, w)));
-      const got = takeFromPage(opened(page), START);
+      const got = taken(page);
       expect(layoutPanels(SIZE, got.margins, got.gaps, 'grid2x2')).toEqual(old);
     }
   });
@@ -222,12 +221,11 @@ describe('a margin the page does not show (TASK-0164, review finding 1)', () => 
 
   it('the top row with its border taken off', () => {
     const plan = opened(layerPage([...lower, ...boxLines({left: 100, top: 100, right: 1300, bottom: 400}, 8)]));
-    expect(takeFromPage(plan, START).margins.top).toBe(100);
+    expect(takenFrom(plan).margins.top).toBe(100);
     const options = {gaps: START.gaps, units: BORDER_WIDTHS[1].units};
     const top = [{x: 700, y: 250}];
-    // The page asks for a removal when every selected panel has its border (`borderOffDraft` answers null then).
-    const off = addRequest(plan, borderOffDraft(selectionOf(plan, top).panels, options) ?? {kind: 'remove', panels: top}).plan!;
-    const got = takeFromPage(off, START);
+    const off = pressBorderOff(plan, [panelAt(plan, top[0])!.id], {...options, penColor: 0}).plan;
+    const got = takenFrom(off);
     expect([got.margins.top, got.missing.includes('top margin'), got.margins.bottom]).toEqual([START.margins.top, true, SIZE.height - 1700]);
   });
 

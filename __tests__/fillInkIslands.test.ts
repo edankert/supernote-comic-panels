@@ -1,5 +1,5 @@
 import {emptyGrid, fillInkIslands, floodFill, type CellGrid} from '../src/pixels';
-import {firstDifference} from '../testing/bothWays';
+import {firstDifference} from '../testing/firstDifference';
 import {sortPage, toItem, type ClearPanel, type RawElement} from '../src/clear';
 
 /** A 400 x 400 page (100 x 100 cells of 4 px) with a wall box around cells 10..90. */

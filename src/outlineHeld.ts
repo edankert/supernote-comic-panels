@@ -328,9 +328,11 @@ export const gapsBeside = (panels: Outline[], d: SplitDirection, selected: strin
 
 /**
  * These gaps at a new width, each around its own middle, as the pieces of one 'border' request: what a gap pick does to a
- * held line (TASK-0218). The message says why when one of them cannot be held.
+ * held line (TASK-0218). The message says why when one of them cannot be held. `beside` are the sides of every gap beside the
+ * selected panels: a gap that ends level only together with another one is refused when that one is not beside them
+ * (TASK-0220).
  */
-export function gapPieces(plan: OutlinePlan, gaps: PageBorder[], px: number): {pieces: BorderPiece[]; message: string} {
+export function gapPieces(plan: OutlinePlan, gaps: PageBorder[], px: number, beside: Set<string>): {pieces: BorderPiece[]; message: string} {
   const {panels} = planNow(plan);
   const out: BorderPiece[] = [];
   const done = new Set<string>();
@@ -342,9 +344,10 @@ export function gapPieces(plan: OutlinePlan, gaps: PageBorder[], px: number): {p
     if (!canHold(b)) {
       return {pieces: [], message: BORDER_NOT_HELD_MESSAGE};
     }
-    const held = heldOf(plan, [b.level || isPlanned(b) ? b : levelRun(panels, b)]);
-    if (held.blocked) {
-      return {pieces: [], message: held.blocked};
+    const whole = b.level || isPlanned(b) ? b : levelRun(panels, b);
+    const held = heldOf(plan, [whole]);
+    if (held.blocked || (whole !== b && !sidesIn(whole).every(s => beside.has(key(s))))) {
+      return {pieces: [], message: held.blocked ?? MOVE_NOT_ALONE_MESSAGE};
     }
     held.pieces.flatMap(sidesIn).forEach(s => done.add(key(s)));
     out.push(...piecesAt(held, {a: held.ends[0], b: held.ends[1], direction: held.direction}, px));
@@ -439,7 +442,7 @@ export function changeHeld(plan: OutlinePlan, held: HeldBorder, ask: HeldAsk): O
     if (held.request !== undefined) {
       return changeRequests(plan, [held.request], 'line', r => (r.kind === 'line' ? {...r, options: {...r.options, gaps: {...r.options.gaps, [d]: ask.gap}}} : r));
     }
-    return addRequest(plan, {kind: 'border', pieces: piecesAt(held, {a: held.ends[0], b: held.ends[1], direction: d}, ask.gap)}, []);
+    return addRequest(plan, {kind: 'border', pieces: piecesAt(held, {a: held.ends[0], b: held.ends[1], direction: d}, ask.gap), gaps: true}, []);
   }
   let next: PageLine | null;
   if ('grip' in ask) {

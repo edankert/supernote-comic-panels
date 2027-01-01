@@ -12,6 +12,7 @@ import type {ReadElement} from '../src/panels';
 import {pageLinesFor, writeTag} from '../src/plan';
 import {PlannedLinesView} from '../src/PlannedLines';
 import {addLine, changeLine, emptyPlan, heldLineAt, planChanges, planWalls, pressWay, wholeLine, type Plan, type PlanPage, type WholeLine} from '../src/requests';
+import {fixed} from '../testing/fixed';
 import {DENSITY, paintScreen, type Screen} from '../testing/screenPixels';
 
 const SIZE = {width: 1920, height: 2560};
@@ -61,13 +62,26 @@ function onLine(x: number, y: number, {a, b, w}: El): boolean {
   return hypot(x - a.x - t * dx, y - a.y - t * dy) <= w / 2;
 }
 
-type Scene = {plan: Plan; line: WholeLine; selection: Point[]; els: El[]};
-function sceneAt(plan: Plan, at: Point, selection: Point[], els: El[] = []): Scene {
-  const held = heldLineAt(plan, at, 40, selection);
-  if (!held) {
-    throw new Error('nothing to hold at ' + at.x + ',' + at.y);
-  }
-  return {plan, line: wholeLine(plan, held.ref, selection)!, selection, els};
+/** What the screen is drawn from: the held line, the planned lines, the grey of the selected panels and the page's borders. */
+type Scene = {line: WholeLine; lines: ReturnType<typeof plannedLines>; gone: ReturnType<typeof removedPageLines>; shades: Rect[]; els: El[]};
+type Source = {plan: Plan; at: Point; els: El[]};
+function sceneAt(source: () => Source, selection: Point[]): Scene {
+  return fixed<Scene>('oldPlacePixels', () => {
+    const {plan, at, els} = source();
+    const held = heldLineAt(plan, at, 40, selection);
+    if (!held) {
+      throw new Error('nothing to hold at ' + at.x + ',' + at.y);
+    }
+    const shades: Rect[] = selection.flatMap(p => {
+      const found = panelAtPoint(planWalls(plan), SIZE, plan.page.margin, p);
+      if ('kind' in found) {
+        throw new Error('no panel at ' + p.x + ',' + p.y);
+      }
+      return found.rects;
+    });
+    const changes = planChanges(plan);
+    return {line: wholeLine(plan, held.ref, selection)!, lines: plannedLines(changes), gone: removedPageLines(changes), shades, els};
+  });
 }
 
 /** The screen before a drag of the middle grip, and during it. */
@@ -76,15 +90,7 @@ function screens(scene: Scene, origin: Point): {before: Screen; during: Screen} 
   const ends = (scene.line.pieces ?? [scene.line]).flatMap(p => p.ends);
   const [xs, ys] = [ends.map(e => (e.x * SCALE + origin.x) * DENSITY), ends.map(e => (e.y * SCALE + origin.y) * DENSITY)];
   const clip = {left: Math.floor(Math.min(...xs)) - 60, right: Math.ceil(Math.max(...xs)) + 60, top: Math.floor(Math.min(...ys)) - 60, bottom: Math.ceil(Math.max(...ys)) + 60};
-  const {plan, line, selection, els} = scene;
-  const shades: Rect[] = selection.flatMap(p => {
-    const found = panelAtPoint(planWalls(plan), SIZE, plan.page.margin, p);
-    if ('kind' in found) {
-      throw new Error('no panel at ' + p.x + ',' + p.y);
-    }
-    return found.rects;
-  });
-  const changes = planChanges(plan);
+  const {line, shades, els, lines, gone} = scene;
   const picture = (x: number, y: number) => (els.some(e => onLine(x / SCALE, y / SCALE, e)) ? 0 : 255);
   let tree!: TestRenderer.ReactTestRenderer;
   act(() => {
@@ -97,8 +103,8 @@ function screens(scene: Scene, origin: Point): {before: Screen; during: Screen} 
         onTap={() => {}}
         onPictureShown={() => {}}
         line={{held: line, slants: true, snap: false, working: false}}
-        renderUnder={scale => <PlannedLinesView part="under" lines={plannedLines(changes)} gone={removedPageLines(changes)} scale={scale} />}
-        renderOver={scale => <PlannedLinesView part="over" lines={plannedLines(changes)} gone={removedPageLines(changes)} scale={scale} />}
+        renderUnder={scale => <PlannedLinesView part="under" lines={lines} gone={gone} scale={scale} />}
+        renderOver={scale => <PlannedLinesView part="over" lines={lines} gone={gone} scale={scale} />}
       />,
     );
   });
@@ -201,9 +207,11 @@ const check = (scene: Scene, selected: (side: 1 | -1, piece: number) => boolean)
 const LEFT = 1;
 
 describe.each([['planned', false], ['on the page', true]] as const)('a Grid of 2 by 4 on an empty page (the log of 14:43), %s', (_how, onPage) => {
-  const planned = must(pressWay(emptyPlan(pageOf([])), [{x: 960, y: 1280}], {kind: 'grid', across: 2, down: 4}, OPTIONS)).plan;
-  const els = onPage ? plannedLines(planChanges(planned)).map(l => ({a: l.a, b: l.b, w: l.units / 100})) : [];
-  const plan = onPage ? emptyPlan(pageOf(els)) : planned;
+  const source = (at: Point) => (): Source => {
+    const planned = must(pressWay(emptyPlan(pageOf([])), [{x: 960, y: 1280}], {kind: 'grid', across: 2, down: 4}, OPTIONS)).plan;
+    const els = onPage ? plannedLines(planChanges(planned)).map(l => ({a: l.a, b: l.b, w: l.units / 100})) : [];
+    return {plan: onPage ? emptyPlan(pageOf(els)) : planned, at, els};
+  };
   /** Three of the four rows, so the line is held in three pieces and two places where they end show. */
   const rows = [392, 984, 1576];
   const beside = (xs: readonly number[]) => rows.flatMap(y => xs.map(x => ({x, y})));
@@ -213,13 +221,13 @@ describe.each([['planned', false], ['on the page', true]] as const)('a Grid of 2
     ['the left side selected', [500], (s: number) => s === LEFT],
     ['the right side selected', [1400], (s: number) => s !== LEFT],
   ] as const)('a line held in three pieces, %s', (_name, xs, selected) => {
-    const scene = sceneAt(plan, {x: 960, y: 392}, beside(xs), els);
+    const scene = sceneAt(source({x: 960, y: 392}), beside(xs));
     expect(scene.line.pieces).toHaveLength(3);
     check(scene, selected);
   });
 
   it('the line with none selected', () => {
-    check(sceneAt(plan, {x: 960, y: 392}, [], els), () => false);
+    check(sceneAt(source({x: 960, y: 392}), []), () => false);
   });
 });
 
@@ -229,7 +237,7 @@ const PAGES: Record<SplitDirection, El[]> = {
   stacked: [...box(120, 120, 936, 2440), ...box(984, 120, 1800, 2440)],
 };
 /** The page with both cut by one straight line, or by a slanted one: planned, or as the next opening reads it. */
-function cut(direction: SplitDirection, lean: number, onPage: boolean): {plan: Plan; els: El[]; at: Point; sides: Point[]; other: Point[]} {
+function cut(direction: SplitDirection, lean: number, onPage: boolean): Source {
   const upright = direction === 'sideBySide';
   const pt = (across: number, along: number): Point => (upright ? {x: across, y: along} : {x: along, y: across});
   const [from, to] = upright ? [120, 1100] : [120, 936];
@@ -241,15 +249,14 @@ function cut(direction: SplitDirection, lean: number, onPage: boolean): {plan: P
       done = must(changeLine(done.plan, {line: done.line!, grip, to: pt(across, along), snap: false})) as typeof done;
     }
   }
-  const sides = [pt(400, middle), pt(1500, middle)];
   const at = pt(900 + lean / 2 + lean / 8, middle + (to - from) / 8);
   if (!onPage) {
-    return {plan: done.plan, els, at, sides, other: [sides[0]]};
+    return {plan: done.plan, els, at};
   }
   const changes = planChanges(done.plan);
   const gone = new Set(removedPageLines(changes).map(l => l.ref));
   const drawn = [...els.filter((_e, i) => !gone.has(i)), ...plannedLines(changes).map(l => ({a: l.a, b: l.b, w: l.units / 100}))];
-  return {plan: emptyPlan(pageOf(drawn)), els: drawn, at, sides, other: [sides[0]]};
+  return {plan: emptyPlan(pageOf(drawn)), els: drawn, at};
 }
 
 describe.each([
@@ -262,15 +269,19 @@ describe.each([
   const FIRST = direction === 'sideBySide' ? LEFT : -1;
 
   describe.each([['planned', false], ['on the page', true]] as const)('%s', (_how, onPage) => {
-    const c = cut(direction, lean, onPage);
+    const source = () => cut(direction, lean, onPage);
+    // The two sides of the line, and one of them, as `cut` names them.
+    const [from, to] = direction === 'sideBySide' ? [120, 1100] : [120, 936];
+    const along = (a: number): Point => (direction === 'sideBySide' ? {x: a, y: (from + to) / 2} : {x: (from + to) / 2, y: a});
+    const sides = [along(400), along(1500)];
     it('with both sides selected', () => {
-      check(sceneAt(c.plan, c.at, c.sides, c.els), () => true);
+      check(sceneAt(source, sides), () => true);
     });
     it('with one side selected', () => {
-      check(sceneAt(c.plan, c.at, c.other, c.els), s => s === FIRST);
+      check(sceneAt(source, [sides[0]]), s => s === FIRST);
     });
     it('with none selected', () => {
-      const scene = sceneAt(c.plan, c.at, [], c.els);
+      const scene = sceneAt(source, []);
       check(scene, () => false);
     });
   });

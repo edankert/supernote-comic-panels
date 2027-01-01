@@ -1,11 +1,11 @@
 /**
- * TASK-0032: thin template lines are not panel borders (rule R1, the owner 2026-12-20). Template ink counts as a wall only where
+ * TASK-0032: thin template lines are not panel borders (rule R1, decided 2026-12-20). Template ink counts as a wall only where
  * it is at least TEMPLATE_WALL_MIN_THICKNESS_PX (4) thick and TEMPLATE_WALL_MIN_LENGTH_PX (48) long. Each test draws a
  * template picture of a page (RGBA rows, as a PNG holds them once inflated), reads it as the template read does
  * (`inkMapFromRaw` at one cell per pixel, then `templateWalls`), and asks which cells are walls and what a tap finds.
  * "Today" is the read before this task: every ink pixel pooled into 4 px cells (`poolCells`).
  */
-import {firstDifference} from '../testing/bothWays';
+import {firstDifference} from '../testing/firstDifference';
 import {areaOf, recountClears, removalNumbers, sortPage, toItem, type Item, type RawElement} from '../src/clear';
 import {EMPTY_PAGE_MARGIN, clearPanels, emptyPageArea, emptyPagePanel, panelAtPoint, planSplit, type ClearChange, type LineChange, type SelectedPanel} from '../src/edits';
 import type {Point, Rect} from '../src/geometry';
@@ -81,7 +81,7 @@ const RULED = picture(paint => {
 const ruled = read(RULED);
 
 describe('the two limits', () => {
-  it('are 4 px thick and 48 px long, as the owner chose', () => {
+  it('are 4 px thick and 48 px long, as decided', () => {
     expect([TEMPLATE_WALL_MIN_THICKNESS_PX, TEMPLATE_WALL_MIN_LENGTH_PX]).toEqual([4, 48]);
   });
 });

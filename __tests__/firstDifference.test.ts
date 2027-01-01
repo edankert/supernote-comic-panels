@@ -1,4 +1,4 @@
-import {firstDifference} from '../testing/bothWays';
+import {firstDifference} from '../testing/firstDifference';
 
 // The cells of a page are compared four bytes at a time (TASK-0123): the first byte that differs must still be the one named.
 it('names the first byte that differs between two arrays of bytes, wherever it lies', () => {

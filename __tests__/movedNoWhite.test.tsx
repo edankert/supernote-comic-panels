@@ -13,6 +13,7 @@ import type {ReadElement} from '../src/panels';
 import {pageLinesFor, writeTag} from '../src/plan';
 import {PlannedLinesView} from '../src/PlannedLines';
 import {addLine, changeLine, emptyPlan, heldLineAt, planChanges, planWalls, wholeLine, type Plan, type PlanPage} from '../src/requests';
+import {fixed} from '../testing/fixed';
 import {DENSITY, paintScreen} from '../testing/screenPixels';
 
 const SIZE = {width: 1920, height: 2560};
@@ -73,6 +74,7 @@ function moved(direction: SplitDirection, lean: number, own: boolean) {
   const pt = (across: number, along: number): Point => (upright ? {x: across, y: along} : {x: along, y: across});
   const [from, to] = upright ? [120, 1100] : [120, 936];
   const middle = (from + to) / 2;
+  const data = fixed<{els: El[]; lines: ReturnType<typeof plannedLines>; gone: ReturnType<typeof removedPageLines>; panels: {point: Point; rects: Rect[]}[]}>('movedNoWhite', () => {
   const els = PAGES[direction](own);
   let done = must(addLine(emptyPlan(pageOf(els)), [pt(400, middle)], {at: pt(900 + lean / 2, middle), direction, options: OPTIONS, snap: false}));
   if (lean !== 0) {
@@ -89,22 +91,25 @@ function moved(direction: SplitDirection, lean: number, own: boolean) {
   const held = heldLineAt(read, at, 40, sides)!;
   const line = wholeLine(read, held.ref, sides)!;
   const after = must(changeLine(read, {line: line.ref, grip: 'middle', to: pt(1100 + lean / 2, middle), snap: false})).plan;
-  return {els: drawn, plan: after, pt, from, to, lean};
-}
-
-/** The pixels round the old place that are not as their surroundings: grey inside a selected panel, else white. */
-function wrong(scene: ReturnType<typeof moved>, selection: Point[]) {
-  const {els, plan} = scene;
-  const changes = planChanges(plan);
-  const shades: Rect[] = selection.flatMap(p => {
-    const found = panelAtPoint(planWalls(plan), SIZE, plan.page.margin, p);
+  const planned = planChanges(after);
+  /** The rectangles of the panel at a point of the side's panel after the move. */
+  const rectsAt = (p: Point): Rect[] => {
+    const found = panelAtPoint(planWalls(after), SIZE, after.page.margin, p);
     if ('kind' in found) {
       throw new Error('no panel at ' + p.x + ',' + p.y);
     }
     return found.rects;
+  };
+  const panels = [pt(400, (from + to) / 2), pt(1600, (from + to) / 2)].map(p => ({point: p, rects: rectsAt(p)}));
+  return {els: drawn, lines: plannedLines(planned), gone: removedPageLines(planned), panels};
   });
-  const lines = plannedLines(changes);
-  const gone = removedPageLines(changes);
+  return {...data, pt, from, to, lean};
+}
+
+/** The pixels round the old place that are not as their surroundings: grey inside a selected panel, else white. */
+function wrong(scene: ReturnType<typeof moved>, selection: Point[]) {
+  const {els, lines, gone} = scene;
+  const shades: Rect[] = selection.flatMap(p => scene.panels.find(x => x.point.x === p.x && x.point.y === p.y)!.rects);
   const picture = (x: number, y: number) => {
     const [px, py] = [x / SCALE, y / SCALE];
     let least = 255;

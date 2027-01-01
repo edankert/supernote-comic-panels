@@ -1,5 +1,5 @@
 /**
- * TASK-0171: the icons of the toolbar and the arrow of Page set-up are pictures made from the shapes the owner chose
+ * TASK-0171: the icons of the toolbar and the arrow of Page set-up are pictures made from the decided shapes
  * (docs/reference/assets/2026-12-29-toolbar-icons-drawing-2.json) by scripts/make-icons.js, and a grey button is plain grey.
  * @format
  */

@@ -45,8 +45,9 @@ export type OutlineBody =
   | {kind: 'grid'; across: number; down: number; options: LineOptions}
   | {kind: 'layout'; layout: LayoutId; options: LineOptions}
   | {kind: 'merge'; groups?: string[][]}
-  // `within` is the Grid or the Layout whose line this moves, planned right after it.
-  | {kind: 'border'; pieces: BorderPiece[]; within?: number}
+  // `within` is the Grid or the Layout whose line this moves, planned right after it. `gaps` marks a pick on Gaps, which a
+  // later pick for the same gaps takes out again.
+  | {kind: 'border'; pieces: BorderPiece[]; within?: number; gaps?: true}
   | {kind: 'remove'}
   | {kind: 'style'; look: Partial<Look>; sides?: SideRef[]}
   | {kind: 'clear'; layerIds: number[]; across: ClearChange['across']; counts: number[]}

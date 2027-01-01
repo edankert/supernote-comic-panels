@@ -20,7 +20,7 @@ export type LeftOut = {
 };
 
 /**
- * The template and the panels are ticked, and no layer (the owner, 2026-12-27). After a Start again the old background is what
+ * The template and the panels are ticked, and no layer (decided 2026-12-27). After a Start again the old background is what
  * the user asked to leave, so the page's template starts unticked.
  */
 export function startSaveTicks(startsAgain: boolean): SaveTicks {

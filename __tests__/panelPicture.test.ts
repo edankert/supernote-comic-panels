@@ -6,18 +6,20 @@
 import type {InkPixels} from '../src/inkPixels';
 import {poolCells} from '../src/inkPixels';
 import {panelPicture, rasterise, type PictureSpec} from '../src/panel-picture';
-import {panelsFromPlan, type PageLine} from '../testing/panelsFromPlan';
 import type {DrawPanels} from '../src/draw-panels';
 import {CELL} from '../src/pixels';
 import {pageLinesFor} from '../src/plan';
-import {addLine, changeLine, emptyPlan, heldLineAt, outlinesOf, panelsAfter, type Plan, type PlanPage} from '../src/requests';
+import {changeHeld, heldAt} from '../src/outlineHeld';
+import {addLine, emptyPlan, panelAt, type OutlinePlan} from '../src/outlinePlan';
+import {readOutlines, type PageToRead} from '../src/outlineRead';
+import {panelsToDraw} from '../src/pagePlan';
 import {COVER_LAYERS, PANEL_LAYER, templateKindPage} from '../testing/coverPage';
 import {SIZE} from '../testing/templatePage';
 
 type Band = [number, number, number, number];
 
 /** A page whose template holds these bands of ink, each left, top, right, bottom with the last pixel counted. */
-function bandPage(bands: Band[]): PlanPage {
+function bandPage(bands: Band[]): PageToRead {
   const cells = new Uint8Array(SIZE.width * SIZE.height);
   for (const [l, t, r, b] of bands) {
     for (let y = t; y <= b; y++) {
@@ -28,21 +30,21 @@ function bandPage(bands: Band[]): PlanPage {
   return onInk(templateKindPage('panels'), ink, cells);
 }
 
-function onInk(page: PlanPage, ink: InkPixels, cells: Uint8Array): PlanPage {
+function onInk(page: PageToRead, ink: InkPixels, cells: Uint8Array): PageToRead {
   const template = poolCells({cols: SIZE.width, rows: SIZE.height, cell: 1, cells}, CELL);
   const lines = pageLinesFor(template, SIZE, [], new Set([PANEL_LAYER, 0]), COVER_LAYERS);
   return {...page, ink, walls: lines.without(new Set()), lines};
 }
 
-const specOf = (page: PlanPage, lines: PageLine[] = []): PictureSpec =>
-  panelPicture(drawOf(page, lines), true);
+const specOf = (page: PageToRead): PictureSpec => panelPicture(drawOf(page), true);
 
-const drawOf = (page: PlanPage, lines: PageLine[] = []): DrawPanels => panelsFromPlan({size: SIZE, panels: panelsAfter(emptyPlan(page)), lines, whites: [], ink: page.ink ?? null, kept: []});
+const open = (page: PageToRead): OutlinePlan => emptyPlan(readOutlines(page));
+const drawOf = (page: PageToRead): DrawPanels => panelsToDraw(open(page));
 
 const none: DrawPanels = {width: SIZE.width, height: SIZE.height, panels: [], lines: [], kept: []};
 
 /** The page as the next opening reads this picture: its dark pixels are the ink. */
-function reread(page: PlanPage, picture: Int16Array): PlanPage {
+function reread(page: PageToRead, picture: Int16Array): PageToRead {
   const cells = Uint8Array.from(picture, v => (v >= 0 && v < 128 ? 1 : 0));
   const ink: InkPixels = {width: SIZE.width, height: SIZE.height, ink: (x, y) => x >= 0 && y >= 0 && x < SIZE.width && y < SIZE.height && cells[y * SIZE.width + x] === 1};
   return onInk(page, ink, cells);
@@ -146,32 +148,31 @@ it('changes nothing in a third and fourth round, slanted borders too', () => {
 it('has nothing but the borders of the plan after two rounds of slanting one', () => {
   const options = {gaps: {sideBySide: 48, stacked: 48}, units: 800, penColor: 0};
   const inRow = {x: 500, y: 1200};
-  const picture = (plan: Plan) => {
-    const spec = panelPicture(panelsFromPlan({size: SIZE, panels: panelsAfter(plan), lines: [], whites: [], ink: plan.page.ink ?? null, kept: []}), true);
+  const picture = (plan: OutlinePlan, page: PageToRead) => {
+    const spec = panelPicture(panelsToDraw(plan), true);
     // Panels with straight sides only, so not one pixel of the old picture is taken over.
     expect([spec.panels, spec.old]).toEqual([2, null]);
-    return rasterise(spec, plan.page.ink!);
+    return rasterise(spec, page.ink!);
   };
-  const open = (page: PlanPage) => {
-    const plan = emptyPlan(page);
-    outlinesOf(plan);
-    return plan;
-  };
-  const start = open(bandPage(frame(120, 120, 1800, 2440, 8)));
-  const cut = addLine(start, [inRow], {at: {x: 960, y: 1200}, direction: 'sideBySide', options, snap: false});
-  const first = changeLine(cut.plan!, {line: cut.line!, grip: 'to', to: {x: 1160, y: 2440}, snap: false});
-  const one = picture(first.plan!);
-  const again = open(reread(first.plan!.page, one));
-  const held = heldLineAt(again, {x: 1060, y: 1200}, 60)!;
-  const second = changeLine(again, {line: held.ref, together: [inRow], grip: 'to', to: {x: 800, y: 2440}, snap: false});
-  const two = picture(second.plan!);
+  const whole = bandPage(frame(120, 120, 1800, 2440, 8));
+  const start = open(whole);
+  const cut = addLine(start, [panelAt(start, inRow)!.id], {at: {x: 960, y: 1200}, direction: 'sideBySide', options, snap: false});
+  const first = changeHeld(cut.plan, heldAt(cut.plan, {x: 960, y: 1200})!, {grip: 'to', to: {x: 1160, y: 2440}, snap: false});
+  const one = picture(first.plan, whole);
+  const readOne = reread(whole, one);
+  const again = open(readOne);
+  const held = heldAt(again, {x: 1060, y: 1200}, [panelAt(again, inRow)!.id], 60)!;
+  const second = changeHeld(again, held, {grip: 'to', to: {x: 800, y: 2440}, snap: false});
+  const two = picture(second.plan, readOne);
   // Where the border lay after the first round nothing is left.
   expect(two[1900 * SIZE.width + 1115]).toBe(-1);
-  const third = picture(open(reread(second.plan!.page, two)));
+  const readTwo = reread(readOne, two);
+  const third = picture(open(readTwo), readTwo);
   // The borders read again lie where they were planned, to within a pixel at their edges, and stay there from then on.
   const inkNear = (p: Int16Array, i: number) => [-1, 0, 1].some(k => p[i + k] >= 0);
   expect(two.some((v, i) => (v >= 0 && !inkNear(third, i)) || (third[i] >= 0 && !inkNear(two, i)))).toBe(false);
-  const fourth = picture(open(reread(second.plan!.page, third)));
+  const readThree = reread(readTwo, third);
+  const fourth = picture(open(readThree), readThree);
   expect(third.reduce((n, v, i) => n + (v >= 0 !== fourth[i] >= 0 ? 1 : 0), 0)).toBe(0);
 });
 
@@ -193,7 +194,7 @@ it.each([
 });
 
 /** The next opening's read of a picture with greys: every painted pixel is ink, and the greys keep their pen colour. */
-function rereadGreys(page: PlanPage, picture: Int16Array): PlanPage {
+function rereadGreys(page: PageToRead, picture: Int16Array): PageToRead {
   const cells = Uint8Array.from(picture, v => (v >= 0 ? 1 : 0));
   const inside = (x: number, y: number) => x >= 0 && x < SIZE.width && y >= 0 && y < SIZE.height;
   const ink: InkPixels = {

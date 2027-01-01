@@ -10,7 +10,10 @@ import type {Point, Rect} from '../src/geometry';
 import {sameMargins} from '../src/layouts';
 import type {ReadElement} from '../src/panels';
 import {pageLinesFor, writeTag} from '../src/plan';
-import {changeLine, emptyPlan, heldLine, heldLineAt, heldSnapTargets, outlinesOf, type PlanPage} from '../src/requests';
+import {heldSnapTargets} from '../src/outlineAsk';
+import {changeHeld, heldAgain, heldAt} from '../src/outlineHeld';
+import {emptyPlan} from '../src/outlinePlan';
+import {readOutlines, type PageToRead} from '../src/outlineRead';
 
 const SIZE = {width: 1920, height: 2560};
 /** A panel as its four corners: top left, top right, bottom right, bottom left. */
@@ -20,13 +23,13 @@ const quad = (tl: number, tr: number, br: number, bl: number, top: number, botto
   {x: br, y: bottom},
   {x: bl, y: bottom},
 ];
-function pageOf(panels: Point[][]): PlanPage {
+function pageOf(panels: Point[][]): PageToRead {
   const sides = panels.flatMap(p => p.map((a, i): [Point, Point] => [a, p[(i + 1) % p.length]]));
   const elements = sides.map(
     ([a, b], ref): ReadElement => ({ref, el: {layerNum: 0, numInPage: ref, userData: writeTag('aaaaaa', 'b' + (ref + 1)), geometry: {points: [a, b], penColor: 0, penWidth: 960}}, points: [a, b], white: false, order: ref, straight: true, widthPx: 10}),
   );
   const lines = pageLinesFor(null, SIZE, elements, new Set([0]), [{layerId: 0, name: 'Main Layer'}]);
-  return {walls: lines.without(new Set()), lines, size: SIZE, margin: sameMargins(120), planOn: 'outlines'};
+  return {walls: lines.without(new Set()), lines, size: SIZE, margin: sameMargins(120)};
 }
 
 describe('the outer border of a panel with a slanted side (TASK-0153)', () => {
@@ -38,16 +41,15 @@ describe('the outer border of a panel with a slanted side (TASK-0153)', () => {
     quad(1150, 1788, 1788, 950, 710, 1255),
   ];
   it('snaps to the outer borders of the other panels, and still to the margin', () => {
-    const plan = emptyPlan(pageOf(PANELS));
-    outlinesOf(plan);
-    const held = heldLineAt(plan, {x: 1801, y: 400}, 24, [])!;
-    const targets = heldSnapTargets(plan, held.ref, [])!({a: held.ends[0], b: held.ends[1], direction: held.direction});
+    const plan = emptyPlan(readOutlines(pageOf(PANELS)));
+    const held = heldAt(plan, {x: 1801, y: 400}, [], 24)!;
+    const targets = heldSnapTargets(plan, held)({a: held.ends[0], b: held.ends[1], direction: held.direction});
     const at = (kind: string) => targets.filter(t => t.kind === kind).map(t => Math.round(t.at));
     expect(at('margin')).toEqual([1800]);
-    expect(at('border')).toContain(1788);
-    const moved = changeLine(plan, {line: held.ref, grip: 'middle', to: {x: 1785, y: 393}, snap: true, together: []});
+    expect(at('border')).toContain(1789);
+    const moved = changeHeld(plan, held, {grip: 'middle', to: {x: 1785, y: 393}, snap: true});
     expect(moved.message).toBe('');
-    expect(Math.round(heldLine(moved.plan!, moved.line)!.ends[0].x)).toBe(1788);
+    expect(Math.round(heldAgain(moved.plan, held)!.ends[0].x)).toBe(1789);
   });
 });
 

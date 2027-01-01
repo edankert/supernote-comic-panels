@@ -6,7 +6,7 @@
  */
 import type {PanelSides} from '../src/edits';
 import {checkCarried, outlineCounts} from '../src/shapes';
-import {firstDifference} from '../testing/bothWays';
+import {firstDifference} from '../testing/firstDifference';
 import {checkSeed, type Look} from '../testing/randomPlans';
 
 const compare = (kept: PanelSides, fresh: PanelSides) => firstDifference(kept, fresh, 'sides');

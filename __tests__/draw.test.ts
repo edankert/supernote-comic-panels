@@ -532,6 +532,7 @@ import {
   type LayerChoice,
 } from '../src/plan';
 import {drawPlan} from '../src/supernote';
+import {fixed} from '../testing/fixed';
 import {everyOwnLine} from '../src/plan';
 import {LINES_ONLY_DONE_TEXT, drawUnfinished, noTemplateUnfinished, templateMayFollow} from '../src/template';
 import {READ_BACK_WAIT_MS} from '../src/plan';
@@ -600,16 +601,17 @@ function mainPage(els: El[], ticked: number[] = [1]) {
   const select = (p: Point) => panelAtPoint(wallsWithPlan(walls, [], pageLines), SIZE, EMPTY_PAGE_MARGIN, p) as SelectedPanel;
   const ctx = {walls, changes: [] as PlannedChange[], page: pageLines};
   return {
-    split: (at: Point, options = {gaps: sameGaps(48), units: 576}) => planSplit(walls, [select(at)], {kind: 'grid', across: 2, down: 1}, options, ctx).change as LineChange,
-    merge: (a: Point, b: Point, options: LineOptions = {gaps: sameGaps(48), units: 576}) => {
-      const r = planMerge(walls, [select(a), select(b)], options, ctx);
-      if ('message' in r) {
-        throw new Error(r.message);
-      }
-      return r.change;
-    },
+    split: (at: Point, options = {gaps: sameGaps(48), units: 576}) => fixed<LineChange>('draw', () => planSplit(walls, [select(at)], {kind: 'grid', across: 2, down: 1}, options, ctx).change as LineChange),
+    merge: (a: Point, b: Point, options: LineOptions = {gaps: sameGaps(48), units: 576}) =>
+      fixed<LineChange>('draw', () => {
+        const r = planMerge(walls, [select(a), select(b)], options, ctx);
+        if ('message' in r) {
+          throw new Error(r.message);
+        }
+        return r.change as LineChange;
+      }),
     /** Remove (TASK-0039): the borders of the panel at `at`, or with no point every line of this plugin, as Start again. */
-    remove: (at?: Point) => planRemove(walls, at ? [select(at)] : [], at ? 'selected' : 'all', ctx).change as LineChange,
+    remove: (at?: Point) => fixed<LineChange>('draw', () => planRemove(walls, at ? [select(at)] : [], at ? 'selected' : 'all', ctx).change as LineChange),
     opts: {layer: PANELS, walls, edgeLayers: ticked, pageLines},
   };
 }
@@ -1730,7 +1732,7 @@ describe('the mark that remembers the shape of panels without a border (TASK-011
     const els = [...ownBox('old', P, OLD_TAG), markEl(1, [SHAPE])];
     startWith(els);
     const m = mainPage(els);
-    const start = planRemove(WALLS, [], 'all', {walls: WALLS, changes: [], page: everyOwnLine(SIZE, asRead(els), LAYERS_HERE)}).change as LineChange;
+    const start = fixed<LineChange>('draw', () => planRemove(WALLS, [], 'all', {walls: WALLS, changes: [], page: everyOwnLine(SIZE, asRead(els), LAYERS_HERE)}).change as LineChange);
     const report = await drawPlan(PAGE, [start], {...m.opts, kept: {elements: els, shapes: []}});
     expect(report).toMatchObject({outcome: 'drawn', undo: 'works', oldLines: 4, oldRemoved: 4, oldKept: null, lassoHeld: 4});
     expect(mockNote.calls.filter(c => c === 'deleteLassoElements')).toHaveLength(2);

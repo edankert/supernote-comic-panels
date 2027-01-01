@@ -3,10 +3,10 @@
  * the values set last, as if it showed none of its own. Their stand-in pages have lines with no width and no settings in
  * mind. What a page with panels shows at an opening (TASK-0163) is tested in `pageSettingsFromTheApp.test.tsx`.
  */
-import type {takeFromPage} from '../src/pageNumbers';
+import type {takeFromOutlines} from '../src/pageNumbers';
 
 export const asLastSet = () => ({
   ...jest.requireActual('../src/pageNumbers'),
   hasBorderLines: () => false,
-  numbersAtOpening: (_outlines: unknown, _size: unknown, current: Parameters<typeof takeFromPage>[1]) => ({...current, width: null, colour: null, missing: [], outside: []}),
+  numbersAtOpening: (_outlines: unknown, _size: unknown, current: Parameters<typeof takeFromOutlines>[2]) => ({...current, width: null, colour: null, missing: [], outside: []}),
 });

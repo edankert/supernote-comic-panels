@@ -295,7 +295,9 @@ export function selectionAfter(before: OutlinePlan, attempt: OutlineAttempt, sel
   if (last && last.request.id === before.nextId && (last.request.kind === 'merge' || last.request.kind === 'clear')) {
     return [];
   }
-  if (last && last !== before.steps[before.steps.length - 1] && last.request.kind === 'layout') {
+  // A new layout, or another one, selects its panels. A gap pick that works a layout out again keeps the selection.
+  const newLayout = (r: OutlineRequest) => r.kind === 'layout' && !before.steps.some(s => s.request.id === r.id && s.request.kind === 'layout' && s.request.layout === r.layout);
+  if (last && last !== before.steps[before.steps.length - 1] && newLayout(last.request)) {
     return attempt.made;
   }
   const was = before.steps[before.steps.length - 1];

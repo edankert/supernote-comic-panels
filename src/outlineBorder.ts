@@ -47,6 +47,24 @@ export function backFromEdge(o: Outline, side: number): OutlineSide {
   return {state: 'drawn', units: from?.units ?? o.sides[side].units, penColor: from?.penColor ?? colourOf({units: 0, gaps: {sideBySide: 0, stacked: 0}}), by: 'own'};
 }
 
+/**
+ * Where the borders of a straight gap go, worked out together (TASK-0220). A border covers whole pixels, so its middle lies on
+ * a whole pixel or half a pixel off by its width. Between two widths of which one is odd the gap is then half a pixel short of
+ * the number asked for, which the rows still show as that number; rounding each side by itself could leave it half a pixel
+ * over, and − then changed nothing. The side whose borders are all alike is placed first, and the other side from it.
+ */
+function bothSides(middle: number, gap: number, low: PlacedSide[], high: PlacedSide[]): (isLow: boolean, units: number) => number {
+  const shift = (units: number) => Math.abs(onPixels(0, units) % 1);
+  const shifts = (list: PlacedSide[]) => new Set(list.map(s => shift(s.o.sides[s.side].units)));
+  const fromHigh = shifts(low).size > 1 && shifts(high).size === 1;
+  const [first, other] = fromHigh ? [high, low] : [low, high];
+  const units = first[0].o.sides[first[0].side].units;
+  const room = (u: number) => (shift(u) === shift(units) ? gap : gap - 0.5);
+  const half = (Math.min(...other.map(s => room(s.o.sides[s.side].units))) / 2) * (fromHigh ? 1 : -1);
+  const start = onPixels(middle + half, units);
+  return (isLow, u) => (isLow === fromHigh ? onPixels(start + (fromHigh ? -room(u) : room(u)), u) : onPixels(start, u));
+}
+
 /** The least distance between the borders' middle lines of two panels; 0 when they overlap. */
 function apart(a: Outline, b: Outline): number {
   if (inside(b.corners, a.corners[0]) || inside(a.corners, b.corners[0])) {
@@ -159,6 +177,7 @@ export function withBorders(panels: Outline[], loose: LooseLine[], pieces: Borde
     const gap = low.length && high.length ? piece.gap ?? middleOf({d, low, high}).gap : 0;
     straight &&= isStraight(piece.line);
     toEdge ||= !!piece.edge;
+    const together = low.length && high.length && piece.gap !== undefined && Number.isInteger(piece.gap) && isStraight(piece.line) ? bothSides(acrossOf(d, piece.line[0]), piece.gap, low, high) : null;
     for (const [list, by] of [[low, -gap / 2], [high, gap / 2]] as const) {
       for (const s of list) {
         const was = s.o.sides[s.side];
@@ -168,7 +187,8 @@ export function withBorders(panels: Outline[], loose: LooseLine[], pieces: Borde
           return {message: GAP_TOO_NARROW_MESSAGE};
         }
         const [a, b] = piece.line;
-        const on = (p: Point) => pointAt(d, onPixels(acrossOf(d, a) + by, look.units), alongOf(d, p));
+        const at = together === null ? onPixels(acrossOf(d, a) + by, look.units) : together(by < 0, look.units);
+        const on = (p: Point) => pointAt(d, at, alongOf(d, p));
         const line: Through = piece.edge ? piece.line : isStraight(piece.line) ? [on(a), on(b)] : [shifted(d, a, by), shifted(d, b, by)];
         lines.set(s.panel, (lines.get(s.panel) ?? new Map()).set(s.side, line));
         const sides = looks.get(s.panel) ?? [...s.o.sides];

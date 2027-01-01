@@ -10,7 +10,7 @@
  * The fixture's last line holds the walls (TASK-0032): the cells left once thin and short template ink is taken out.
  * To write the fixture again after a deliberate change to the rule: UPDATE_INK_FIXTURE=1 npx jest __tests__/nativeTemplate.test.ts
  */
-import {firstDifference} from '../testing/bothWays';
+import {firstDifference} from '../testing/firstDifference';
 import fs from 'fs';
 import path from 'path';
 import {NativeModules} from 'react-native';

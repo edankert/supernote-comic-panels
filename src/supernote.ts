@@ -1234,7 +1234,7 @@ export type DrawPlanOptions = {
  * `insertLayer` itself opens (`openedNewLayer`), and Draw checks where the lines landed (`checkLanding`). The file way costs the Supernote's undo for that Draw, and
  * `insertElements` with `reloadFile` removes every hidden whole stroke of the page, those the note keeps of partly erased
  * strokes, while the visible pieces stay (supernote-event-probe TST-0016, FEAT-0010).
- * The owner decides whether to turn it on.
+ * Whether to turn it on is not decided.
  */
 export const NEW_LAYER_BY_FILE = false;
 

@@ -1,0 +1,181 @@
+{
+  "platform": "supernote",
+  "entries": [
+    {
+      "check": "TST-0004",
+      "result": "partial",
+      "date": "2026-12-23",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Written down by the agent from the check's Evidence and TASK-0085. Held: 2026-12-18, 0.0.4, the plugin was installed and the log showed the native code loading with no error (part of step 5). Later the log of the owner's own use showed the native read of the template taking 947 ms (TASK-0085). Steps 1 to 4 and the rest of step 5 have not been reported as walked."
+    },
+    {
+      "check": "TST-0008",
+      "result": "partial",
+      "date": "2026-12-29",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Written down by the agent from the owner's reports and the task notes; only a Manta. Held: 2026-12-28, 0.0.43, \"Update this page\" made the new page on a copy where a straight line of the owner's own divides a panel (TASK-0129). 2026-12-29, 0.0.52, \"Template\" replaced a page with a picture, text box, heading and link on it, and replaced the same page twice (REF-0010). 2026-12-29, 0.0.53, \"Template\" replaced page 22 (device log, TASK-0170). Nobody has tried: saving, adding, renaming and deleting a saved template, a page with key words, turning the page while Draw runs, the first and last page of a note, and the other steps of this check as written."
+    },
+    {
+      "check": "TST-0010",
+      "result": "partial",
+      "date": "2026-12-29",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Written down by the agent from the owner's reports and the task notes; only a Manta. Held: 2026-12-29, 0.0.52, the slanted opening passed (REF-0010). 2026-12-29, 0.0.54, the lower rows can be moved and slanted after the upper ones, step 84 (TASK-0169). 2026-12-29, 0.0.55, the look of the arrow button and the help page icons was approved (TASK-0171). Later versions and most steps of this check have not been reported as walked, and nobody has tried a Nomad or an A5 X."
+    },
+    {
+      "check": "TST-0011",
+      "result": "excused",
+      "date": "2026-12-29",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Decided: FEAT-0010, partly erased strokes, waits for a version after 1.0.0 (cockpit card 91e42b74a89e). Written down by the agent."
+    },
+    {
+      "check": "TST-0013",
+      "result": "partial",
+      "date": "2026-12-29",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Written down by the agent from the owner's report on 0.0.55. Held: the look of the arrow button and of the icons on the help page. The other steps of this check have not been reported as walked."
+    },
+    {
+      "check": "TST-0008",
+      "result": "partial",
+      "date": "2026-12-30",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "1.0.0 (versionCode 58), the owner's tests 3, 5 and 6, written down by the agent. Not all of it holds. Test 6 failed: \"Template\" on the last page, with a key word, did not finish and kept both pages; the owner saw the text of the key word on the new page centred (TASK-0180, TASK-0181). Mended in versionCode 59, test 6 not repeated. Held: test 3, \"Template\" replaced a page of 60 strokes and nothing was missing; test 5, a template was saved by name. The log shows no \"Add\" and no \"Delete\" from the Templates page, and the page of test 3 held no heading, link, text box or picture."
+    },
+    {
+      "check": "TST-0010",
+      "result": "partial",
+      "date": "2026-12-30",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "1.0.0 (versionCode 58), the owner's tests 1, 2, 4 and 8, written down by the agent. Held: a margin typed and a Grid drawn on a new layer, undo in three taps; a border with two panels on one side moved and slanted; Clear drawing beside a partly erased stroke (a limit accepted for this release); Merge to an L, Border off and Start again, all drawn. The other steps of this check were not walked, and nobody has tried a Nomad or an A5 X."
+    },
+    {
+      "check": "TST-0012",
+      "result": "partial",
+      "date": "2026-12-30",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "1.0.0 (versionCode 58), from the owner's tests 1, 2, 7 and 8 and the device log, written down by the agent; the steps of this check were not walked as written. Times: usable 1.3 to 3.8 s after opening; a line moved in a planned Grid of 2 by 4 showed after 943, 929 and 941 ms; Grid 0.4 to 0.7 s; Border off 0.7 s; Merge 0.5 and 1.3 s. Over the expected time: a border moved on a page with an old template took 2.9 s, and five \"CPTIME replay\" lines took more than 1000 ms (1.1, 1.2, 1.6, 1.7 and 2.8 s), against step 11."
+    },
+    {
+      "check": "TST-0008",
+      "result": "partial",
+      "date": "2026-12-30",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "1.0.0 (versionCode 59), test 6 repeated, written down by the agent. Test 6 passed. The log: picture made from a small note, the copy of the small handwriting moved back, 0 pixels missing and 0 new, the old page removed, 30 pages as before, 21.2 s; one key word was on the old page. The open page had one page after it, so it was not the last page. The owner also saw a border that had jumped a little (TASK-0182). The other steps of this check were not walked."
+    },
+    {
+      "check": "TST-0008",
+      "result": "partial",
+      "date": "2026-12-30",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "1.0.0 (versionCode 60), written down by the agent. \"Template\" replaced the last page of a note three times in a row, with a partly erased letter on layer 0: 0 pixels missing, the old page removed each time, 17.7 to 18.8 s for the template part. No border jumped this time. The other steps of this check were not walked."
+    },
+    {
+      "check": "TST-0004",
+      "result": "excused",
+      "date": "2026-12-30",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Release exception for 1.0.0, written down by the agent. Steps 1 to 4 and part of step 5 were never reported as walked. Tried on a Manta only. The open points were accepted as known limits on card 1316dc26fe8d, which also approved the release of 1.0.0 on GitHub. The check is owed again for the next release."
+    },
+    {
+      "check": "TST-0008",
+      "result": "excused",
+      "date": "2026-12-30",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Release exception for 1.0.0, written down by the agent. Not tried: a page with a few hundred strokes, partly erased strokes on the panel layer, \"Add\", \"Delete\" and \"Rename\" of a saved template, turning the page during Draw, \"Template\" on the first page. Tried on a Manta only. The open points were accepted as known limits on card 1316dc26fe8d, which also approved the release of 1.0.0 on GitHub. The check is owed again for the next release."
+    },
+    {
+      "check": "TST-0010",
+      "result": "excused",
+      "date": "2026-12-30",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Release exception for 1.0.0, written down by the agent. Most steps were not walked as written. Tried on a Manta only. The open points were accepted as known limits on card 1316dc26fe8d, which also approved the release of 1.0.0 on GitHub. The check is owed again for the next release."
+    },
+    {
+      "check": "TST-0012",
+      "result": "excused",
+      "date": "2026-12-30",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Release exception for 1.0.0, written down by the agent. The steps were not walked as written, and step 11 (times) was not met for every change. Tried on a Manta only. The open points were accepted as known limits on card 1316dc26fe8d, which also approved the release of 1.0.0 on GitHub. The check is owed again for the next release."
+    },
+    {
+      "check": "TST-0013",
+      "result": "excused",
+      "date": "2026-12-30",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Release exception for 1.0.0, written down by the agent. Most steps were not walked. Tried on a Manta only. The open points were accepted as known limits on card 1316dc26fe8d, which also approved the release of 1.0.0 on GitHub. The check is owed again for the next release."
+    },
+    {
+      "check": "TST-0005",
+      "result": "excused",
+      "date": "2026-12-30",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Release exception for 1.0.0, written down by the agent. This check of undo after a Draw is retired: its walk was cancelled with TASK-0012 and was never done as written. Undo was seen in parts on a Manta (FEAT-0003, \"Verification\"); Redo was not reported. The open points were accepted as known limits on card 1316dc26fe8d, which also approved the release of 1.0.0 on GitHub."
+    },
+    {
+      "check": "TST-0014",
+      "result": "partial",
+      "date": "2027-01-01",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Written down by the agent from the owner's reports and the logs; only a Manta. Every step of the check has an answer, from versions 1.0.1 to 1.0.14, and none failed (the table under \"Evidence\" in the check). 1.0.15 (versionCode 75): gaps with panels selected and a second Draw with \"Layer\" held upright were tried and good; the steps of the check were not walked again with it. Not reported: undo after step 11, which of a heading, link and text box the page of step 13 had, and how the tablet was held in step 9."
+    },
+    {
+      "check": "TST-0004",
+      "result": "excused",
+      "date": "2027-01-01",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Release exception for 1.1.0, written down by the agent. Not walked again for this version. This was accepted on the card on REL-0002, as with 1.0.0. The code of 1.0.15 is published after a good review, as version 1.1.0. Tried on a Manta only. The check is owed again for the next release."
+    },
+    {
+      "check": "TST-0008",
+      "result": "excused",
+      "date": "2027-01-01",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Release exception for 1.1.0, written down by the agent. Not walked again for this version. This was accepted on the card on REL-0002, as with 1.0.0. The code of 1.0.15 is published after a good review, as version 1.1.0. Tried on a Manta only. The check is owed again for the next release."
+    },
+    {
+      "check": "TST-0010",
+      "result": "excused",
+      "date": "2027-01-01",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Release exception for 1.1.0, written down by the agent. Not walked again for this version. This was accepted on the card on REL-0002, as with 1.0.0. The code of 1.0.15 is published after a good review, as version 1.1.0. Tried on a Manta only. The check is owed again for the next release."
+    },
+    {
+      "check": "TST-0012",
+      "result": "excused",
+      "date": "2027-01-01",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Release exception for 1.1.0, written down by the agent. Not walked again for this version. This was accepted on the card on REL-0002, as with 1.0.0. The code of 1.0.15 is published after a good review, as version 1.1.0. Tried on a Manta only. The check is owed again for the next release."
+    },
+    {
+      "check": "TST-0013",
+      "result": "excused",
+      "date": "2027-01-01",
+      "method": "manual",
+      "by": "user:owner",
+      "reason": "Release exception for 1.1.0, written down by the agent. Not walked again for this version. This was accepted on the card on REL-0002, as with 1.0.0. The code of 1.0.15 is published after a good review, as version 1.1.0. Tried on a Manta only. The check is owed again for the next release."
+    }
+  ]
+}
