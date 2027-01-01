@@ -106,8 +106,9 @@ function screens(scene: Scene, origin: Point): {before: Screen; during: Screen} 
   act(() => area.props.onLayout({nativeEvent: {layout: SHOWN}}));
   const paint = () => {
     const json = tree.toJSON() as any;
-    // The grips and the dashes are left out: the dots would hide the ends of the old place, and the dashes are no border.
-    const bare = (n: any): any => ({...n, children: (n.children ?? []).filter((c: any) => c.props?.testID !== 'line-grips' && c.props?.testID !== 'line-dashes').map((c: any) => (typeof c === 'string' ? c : bare(c)))});
+    // The grips, the dashes and the label are left out: the dots would hide the ends of the old place, and the dashes are no
+    // border.
+    const bare = (n: any): any => ({...n, children: (n.children ?? []).filter((c: any) => !['line-grips', 'line-dashes', 'line-label'].includes(c.props?.testID)).map((c: any) => (typeof c === 'string' ? c : bare(c)))});
     return paintScreen(bare(json.children[0]), SHOWN, picture, origin, clip);
   };
   const before = paint();

@@ -72,9 +72,9 @@ describe('the topics of the help page (TASK-0099)', () => {
     expect(steps).toContain('With a line selected, "Merge" takes it off, and the panels beside it become one.');
     expect(steps).toContain('"Border off" takes selected panels\' borders off, not the drawing. Black, it puts them back.');
     expect(steps).toContain('It keeps its shape, outlined in grey. Tap the empty place to use it again.');
-    expect(steps).toContain('After "Draw" as "Template", a panel without a border is worked out again and may differ.');
+    expect(steps).toContain('A panel without a border keeps its shape after "Draw", with "Layer" and with "Template".');
     // With the side buttons gone, the drag to the page edge is the way to take off one outer border (TASK-0119).
-    expect(steps).toContain('Drag a middle grip to move a line. An outer border comes off at the page edge, and drags back.');
+    expect(steps).toContain('Drag the middle point to move a line. An outer border comes off at the page edge, and drags back.');
     expect(steps).toContain('"Undo" in the toolbar takes back the last thing you planned, and "Redo" brings it back.');
     expect(steps.join(' ')).not.toMatch(/"Remove"/);
   });

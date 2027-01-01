@@ -5,6 +5,7 @@
  */
 import {untilDue, watchTimers} from '../testing/untilDue';
 import type {ReadElement} from '../src/panels';
+import {fieldValue, openField} from '../testing/fields';
 
 let mockPress: ((e: {id: number}) => void) | null = null;
 jest.mock('sn-plugin-lib', () => ({
@@ -82,11 +83,10 @@ const press = async (label: string) => {
   act(() => found.props.onPress());
   await settle();
 };
-const field = (name: string) => all(p => p.accessibilityLabel === name && !!p.onChangeText)[0];
 const type = async (name: string, text: string) => {
-  act(() => field(name).props.onFocus());
-  act(() => field(name).props.onChangeText(text));
-  act(() => field(name).props.onSubmitEditing());
+  const box = openField(tree.root, name);
+  act(() => box.props.onChangeText(text));
+  act(() => box.props.onSubmitEditing());
   await settle();
 };
 const textsIn = (n: import('react-test-renderer').ReactTestInstance) => n.findAll(t => (t.type as unknown) === 'Text').map(t => [t.props.children].flat().join('')).join(' ');
@@ -99,7 +99,7 @@ const chooseNewWidth = async (size: number | string) => {
   act(() => all(p => p.name === plan.ROW_NAMES.width + ', new pages' && p.choices !== undefined)[0].props.onChange(size));
   await settle();
 };
-const margins = (suffix = '') => ['Top', 'Left', 'Bottom', 'Right'].map(s => field(s + ' margin' + suffix).props.value);
+const margins = (suffix = '') => ['Top', 'Left', 'Bottom', 'Right'].map(s => fieldValue(tree.root, s + ' margin' + suffix));
 const gaps = () => [cell('this-gap-sideBySide'), cell('this-gap-stacked')];
 const buttonOn = () => button('Use for new pages') !== undefined;
 const newLayer = () => (selected('Layer, new pages') ? 'Layer' : 'Template');
@@ -122,6 +122,11 @@ const run = async (file: {[k: string]: unknown} = {}) => {
   await settle();
 };
 beforeAll(() => jest.spyOn(console, 'log').mockImplementation(() => {}));
+// The first load of the plugin's modules is turned into JavaScript here, which takes seconds on a cold cache and a busy
+// Mac. Without this the first test paid for it and went over jest's 5 s, and the test after it failed in its wake.
+beforeAll(() => {
+  require('../App');
+}, 30_000);
 beforeEach(() => Object.assign(mockNote, {elements: [], held: null, lateLines: null, lateSettings: null}));
 afterEach(() => act(() => tree.unmount()));
 
@@ -168,13 +173,13 @@ it('2: a tick taken off and put back measures the page again', async () => {
   await open();
   await press('Page set-up');
   expect([margins(), gaps()]).toEqual([hundred, ['30 px', '40 px']]);
+  // The list of Panel layers is behind a row of the working page (TASK-0212).
   const tick = async () => {
-    await press('Page set-up');
-    act(() => all(p => p.name === plan.PANEL_LAYERS_ROW && !!p.onPress)[0].props.onPress());
-    await settle();
+    await press(plan.PANEL_LAYERS_ROW);
     act(() => all(p => p.name === 'Panels' && !!p.onPress)[0].props.onPress());
     await settle();
     await press('Back');
+    await press('Page set-up');
   };
   await press('Back');
   await tick();
@@ -190,13 +195,16 @@ it('2 and 8: nothing measured is taken while something is planned, and the page 
   mockNote.elements = panels(FOUR);
   await open();
   await arrive(release);
+  // The page is read into panels in the next idle moment.
+  await settle();
   act(() => button('Select all').props.onPress());
   act(() => button('Grid').props.onPress());
   act(() => button('Columns +').props.onPress());
   expect(button('Undo').props.disabled).toBe(false);
   await settle();
   await press('Page set-up');
-  expect([margins(), gaps()]).toEqual([fifty, ['50 px', '50 px']]);
+  // The page was measured as it was read, before anything could be planned, and the plan changes none of the numbers.
+  expect([margins(), gaps()]).toEqual([hundred, ['30 px', '40 px']]);
   await press('Back');
   await press('Undo');
   await press('Page set-up');
@@ -210,7 +218,7 @@ it('2: "Use for new pages" is on when something is planned, also with equal colu
   expect(buttonOn()).toBe(false);
   await press('Back');
   await press('Layout');
-  act(() => all(p => p.name === require('../src/layouts').LAYOUTS[1].label && !!p.onPress)[0].props.onPress());
+  act(() => all(p => p.accessibilityLabel === require('../src/layouts').UPRIGHT_LAYOUTS[1].label && !!p.onPress)[0].props.onPress());
   await settle();
   await press('Page set-up');
   expect([margins(), buttonOn()]).toEqual([fifty, true]);
@@ -249,17 +257,17 @@ it('4: after an Undo back to an empty page the columns show the new values, and 
   await run();
   await open();
   await press('Layout');
-  act(() => all(p => p.name === require('../src/layouts').LAYOUTS[1].label && !!p.onPress)[0].props.onPress());
+  act(() => all(p => p.accessibilityLabel === require('../src/layouts').UPRIGHT_LAYOUTS[1].label && !!p.onPress)[0].props.onPress());
   await settle();
   await press('Page set-up');
   await type('Right margin, new pages', '90');
-  await type('Horizontal gap, new pages', '22');
+  await type('Vertical gap, new pages', '22');
   await press('Back');
   await press('Undo');
   // A colour set by hand on this page stays on this page, also after an Undo to an empty plan (TASK-0166).
   await press(plan.BORDER_COLOURS[1].label);
   await press('Layout');
-  act(() => all(p => p.name === require('../src/layouts').LAYOUTS[1].label && !!p.onPress)[0].props.onPress());
+  act(() => all(p => p.accessibilityLabel === require('../src/layouts').UPRIGHT_LAYOUTS[1].label && !!p.onPress)[0].props.onPress());
   await settle();
   await press('Page set-up');
   await press(plan.BORDER_COLOURS[2].label + ', new pages');
@@ -324,13 +332,12 @@ it('3: a pick of "Template" for new pages never changes a page with panels, also
   // Panels of the user's own lines: the page says nothing about "Layer".
   mockNote.elements = panels(FOUR).map(e => ({...e, el: {...e.el, userData: ''}}));
   await open();
-  await press('Page set-up');
   // The user ticks the layer with those lines.
-  act(() => all(p => p.name === plan.PANEL_LAYERS_ROW && !!p.onPress)[0].props.onPress());
-  await settle();
+  await press(plan.PANEL_LAYERS_ROW);
   act(() => all(p => p.name === 'Panels' && !!p.onPress)[0].props.onPress());
   await settle();
   await press('Back');
+  await press('Page set-up');
   expect(margins()).toEqual(hundred);
   await press('Template, new pages');
   expect([cell('this-drawAs'), newLayer()]).toEqual(['Layer', 'Template']);
@@ -344,13 +351,14 @@ it('3: a pick of "Template" for new pages never changes a page with panels, also
   expect(cell('this-drawAs')).toBe('Layer');
 });
 
-it('5: an empty place selected before the numbers came stays selected after the next tap too', async () => {
+it('5: the numbers of the page are taken as it is read, and an empty place tapped then stays selected', async () => {
   await run();
   const lines = hold('lateLines');
   mockNote.elements = panels(FOUR.slice(0, 3));
   await open();
-  await arrive(lines);
   act(() => all(p => p.testID === 'main-picture-area' && !!p.onLayout)[0].props.onLayout({nativeEvent: {layout: {width: 960, height: 1280}}}));
+  await arrive(lines);
+  await settle();
   tap(1845, 1900);
   await settle();
   expect(texts()).toContain('1 panel selected');
@@ -358,11 +366,7 @@ it('5: an empty place selected before the numbers came stays selected after the 
   await settle();
   expect(texts()).toContain('2 panels selected');
   await press('Page set-up');
-  expect(margins()).toEqual(fifty);
-  await press('Back');
-  await press('Deselect all');
-  await press('Page set-up');
-  expect(margins()).not.toEqual(fifty);
+  expect(margins()).toEqual(hundred);
 });
 
 it('2: a margin typed after "Use for new pages" with a plan leaves the other three as they are shown', async () => {
@@ -371,6 +375,8 @@ it('2: a margin typed after "Use for new pages" with a plan leaves the other thr
   mockNote.elements = panels(FOUR);
   await open();
   await arrive(release);
+  // The page is read into panels in the next idle moment.
+  await settle();
   act(() => button('Select all').props.onPress());
   act(() => button('Grid').props.onPress());
   act(() => button('Columns +').props.onPress());

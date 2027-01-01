@@ -8,6 +8,7 @@
  * outlines the plan before each tap has its outlines measured already, as after the press that made it, and a press
  * measures the outlines of its new plan after its render: the column "outlines" is that time (TASK-0080).
  */
+import '../../testing/plainGrids';
 import {plannedLines, removedPageLines, type SelectedPanel} from '../../src/edits';
 import type {Point} from '../../src/geometry';
 import {LINE_REACH_PX, pageLinesFor, wallsForTicks} from '../../src/plan';

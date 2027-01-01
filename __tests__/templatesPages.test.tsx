@@ -6,7 +6,7 @@
 import 'react-native';
 import React from 'react';
 import renderer, {act} from 'react-test-renderer';
-import {Image, Pressable, Text, TextInput} from 'react-native';
+import {Image, Pressable, Text} from 'react-native';
 import {
   NAME_CHARACTER_LEFT_OUT,
   NO_PICTURE_TICKED_MESSAGE,
@@ -20,6 +20,7 @@ import type {SaveTicks} from '../src/savePicture';
 import type {TemplateReport} from '../src/template';
 import type {TemplateFile} from '../src/templates-run';
 import {TemplatesPages, type TemplatesDevice} from '../src/TemplatesPages';
+import {fieldValue, openField} from '../testing/fields';
 
 const file = (name: string): TemplateFile => ({path: '/storage/emulated/0/MyStyle/Comic Panels/' + name + '.png', name, modified: 1});
 const report = (over: Partial<TemplateReport> = {}): TemplateReport => ({outcome: 'done', name: 'Template 1', saved: true, page: 'none', failedStep: null, ...over});
@@ -91,8 +92,9 @@ const hold = async (label: string) => {
 };
 const texts = () => tree.root.findAllByType(Text).map(t => [t.props.children].flat().join('')).join('\n');
 const type = async (label: string, text: string) => {
+  const box = openField(tree.root, label);
   act(() => {
-    tree.root.findAllByType(TextInput).find(t => t.props.accessibilityLabel === label)!.props.onChangeText(text);
+    box.props.onChangeText(text);
   });
   await settle();
 };
@@ -200,13 +202,11 @@ describe('the page Templates', () => {
 });
 
 describe('the page New Template', () => {
-  const nameBox = () => tree.root.findAllByType(TextInput)[0];
-
   it('starts on a free name, the page template and the panels ticked, and shows the picture', async () => {
     const {calls, device} = standIn([file('Template 1')]);
     await mount(device);
     await press('New');
-    expect(nameBox().props.value).toBe('Template 2');
+    expect(fieldValue(tree.root, 'Name')).toBe('Template 2');
     expect(makes(calls)).toEqual([['make', 'Template 2', {template: true, panels: true, layers: []}, true]]);
     expect(tree.root.findAllByType(Image).map(i => i.props.source.uri)).toEqual([expect.stringMatching(/^file:\/\/\/plugin\/template\.png\?/)]);
     expect(find('Save')!.props.disabled).toBeFalsy();
@@ -242,7 +242,7 @@ describe('the page New Template', () => {
     await mount(device);
     await press('New');
     await type('Name', 'a:b');
-    expect(nameBox().props.value).toBe('ab');
+    expect(fieldValue(tree.root, 'Name')).toBe('ab');
     expect(texts()).toContain(NAME_CHARACTER_LEFT_OUT);
   });
 

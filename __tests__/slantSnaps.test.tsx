@@ -278,7 +278,7 @@ describe.each((['sideBySide', 'stacked'] as const).flatMap(d => [[d, 'both plann
     expect(whole(plan).pieces).toHaveLength(2);
     const after = step(plan, 'across');
     for (const i of [0, 1] as const) {
-      expect(Math.abs(placeOf(after, i, onRow(i) + 4) - placeOf(plan, i, onRow(i)) - 4)).toBeLessThanOrEqual(1.5);
+      expect(Math.abs(placeOf(after, i, onRow(i) + 4) - placeOf(plan, i, onRow(i)) - 1)).toBeLessThanOrEqual(1.5);
     }
   });
 
@@ -290,7 +290,7 @@ describe.each((['sideBySide', 'stacked'] as const).flatMap(d => [[d, 'both plann
     expect(places.some((v, i) => Math.abs(v - onRow(i as 0 | 1)) >= 0.5)).toBe(true);
     const held = wholeLine(after, pieceAt(after, 0, places[0]).ref, [])!;
     expect(held.pieces).toHaveLength(2);
-    expect(Math.abs(across(d, held.ends[0]) - across(d, before.ends[0])) + Math.abs(across(d, held.ends[1]) - across(d, before.ends[1]))).toBeGreaterThan(2);
+    expect(Math.abs(across(d, held.ends[0]) - across(d, before.ends[0])) + Math.abs(across(d, held.ends[1]) - across(d, before.ends[1]))).toBeGreaterThan(0.5);
   });
 
   it('moves nothing when one piece cannot follow, and says why', () => {

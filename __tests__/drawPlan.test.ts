@@ -25,6 +25,7 @@ import {
   type SelectedPanel,
 } from '../src/edits';
 import type {ReadElement} from '../src/panels';
+import {countedClears} from '../src/outlineClear';
 import type {Point, Rect} from '../src/geometry';
 import {applyPageStrokes, emptyGrid, type CellGrid} from '../src/pixels';
 import {
@@ -330,6 +331,17 @@ describe('Draw on the main page', () => {
     expect(mockDevice.calls.some(c => c.startsWith('insertElements') || c === 'getLayers')).toBe(false);
     expect(labels()).toEqual(pageItems().map(el => el.label).filter(l => l !== 'left ink' && l !== 'right ink'));
     expect(afterDrawPlanMessage(report)).toBe("Removed 2 items to clear. The Supernote's undo can't take this Draw back, because it removed drawing to clear. Close this screen to see the page.");
+  });
+
+  it('takes the panel of a clear from its outline when the plan is one on outlines (TASK-0199)', async () => {
+    startWith(pageItems());
+    // The panel of the other tests: its border of 6 px has its middle on 100, 700, 100 and 900.
+    const corners = [{x: 100, y: 100}, {x: 700, y: 100}, {x: 700, y: 900}, {x: 100, y: 900}];
+    const panel = {id: 'p0', corners, sides: corners.map(() => ({state: 'drawn' as const, units: 576, penColor: 0, by: 'own' as const}))};
+    const clears = countedClears([{request: {id: 1, kind: 'clear', panels: ['p0'], layerIds: [0], across: 'keep', counts: [2]}, panels: [panel]}], page.size);
+    const report = await drawPlan(page, [], {...opts(), clears});
+    expect(report).toMatchObject({outcome: 'drawn', clears: 1, removed: 2, inserted: 0, recounts: [{shown: 2, now: 2}]});
+    expect(mockDevice.calls.filter(c => c.startsWith('deleteElements'))).toEqual(['deleteElements 4,5']);
   });
 
   it('runs several clears in one delete, each in the panel a split planned before it made, then puts the lines in', async () => {

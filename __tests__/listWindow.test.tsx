@@ -72,7 +72,8 @@ describe('the list of a page', () => {
   it('draws the bar with a line across its top, so it reads as the edge of the list', () => {
     lay();
     const bar = StyleSheet.flatten(bars()[0].parent!.props.style);
-    expect(bar.borderTopWidth).toBe(1);
+    // Twice the line of the pages: the bar of TASK-0184, which src/PanelPicker.tsx has since its copy of 2026-12-30.
+    expect(bar.borderTopWidth).toBe(2);
     expect(bar.borderTopColor).toBe('#000000');
     expect(bar.left).toBe(0);
     expect(bar.right).toBe(0);

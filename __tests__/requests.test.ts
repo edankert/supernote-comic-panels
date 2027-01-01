@@ -1,3 +1,4 @@
+import '../testing/plainGrids';
 import * as edits from '../src/edits';
 import {
   MIN_PANEL_PX,
@@ -147,7 +148,7 @@ describe('one request gives what its planner gives when it is called directly (T
   const kinds: [string, RequestBody, Direct][] = [
     ['line', line(level(500)), (w, p, c) => planPageLine(w, p, level(500), OPTIONS, c)],
     ['grid', {kind: 'grid', across: 2, down: 3, options: OPTIONS}, (w, p, c) => planSplit(w, p, {kind: 'grid', across: 2, down: 3}, OPTIONS, c)],
-    ['layout', {kind: 'layout', layout: 'wideTop', options: OPTIONS}, (w, p, c) => planSplit(w, p, {kind: 'layout', layout: 'wideTop'}, OPTIONS, c)],
+    ['layout', {kind: 'layout', layout: 'up:AA/BC', options: OPTIONS}, (w, p, c) => planSplit(w, p, {kind: 'layout', layout: 'up:AA/BC'}, OPTIONS, c)],
     ['merge', {kind: 'merge', options: OPTIONS}, (w, p, c) => planMerge(w, p, OPTIONS, c)],
     ['remove', {kind: 'remove'}, (w, p, c) => planRemove(w, p, 'selected', c)],
     ['style', {kind: 'style', style: THIN}, (w, p, c) => planStyle(w, p, THIN, c)],
@@ -204,7 +205,7 @@ describe('one request gives what its planner gives when it is called directly (T
   });
 
   it('a Grid and a layout come out of their request as the way they split', () => {
-    for (const way of [{kind: 'grid' as const, across: 2, down: 3}, {kind: 'layout' as const, layout: 'tallLeft' as const}]) {
+    for (const way of [{kind: 'grid' as const, across: 2, down: 3}, {kind: 'layout' as const, layout: 'up:AB/AC' as const}]) {
       expect(splitWayOf({...way, options: OPTIONS})).toEqual(way);
     }
     expect(splitWayOf({kind: 'merge', options: OPTIONS})).toBeNull();
@@ -620,13 +621,15 @@ describe('a planned line is held and moved (TASK-0059)', () => {
     }
   });
 
-  it('− and + work on a line with a later cut across it, also where the slant is only 4 px', () => {
+  it('− and + work on a line with a later cut across it, also where the slant is only 1 px', () => {
     for (const [page, o] of [[ownPage(), 0], [templatePage(), TEMPLATE_OFF]] as const) {
       const plan = planOf(page, draft(line(upright(300)), L), draft(line(level(500)), L, M));
       const ref = at(plan, 0);
       const a = changeLine(plan, {line: ref, nudge: 'to', by: 1});
-      expect(endsOf(done(a), ref)).toEqual([[300, 100 + o], [304, 900 + o]]);
+      expect(endsOf(done(a), ref)).toEqual([[300, 100 + o], [301, 900 + o]]);
       expect(new Set([{x: 200, y: 200}, {x: 600, y: 200}, {x: 200, y: 800}, {x: 600, y: 800}].map(p => JSON.stringify(boundsAt(done(a), p)))).size).toBe(4);
+      const nudgedBack = done(changeLine(done(a), {line: ref, nudge: 'to', by: -1}));
+      expect(drawn(planChanges(nudgedBack))).toEqual(drawn(planChanges(plan)));
       const turned = done(changeLine(plan, {line: ref, nudge: 'angle', by: -1}));
       expect(heldNumbers(heldLine(turned, ref)!).degrees).toBeCloseTo(-1, 6);
       const back = done(changeLine(turned, {line: ref, nudge: 'angle', by: 1}));
@@ -845,9 +848,9 @@ describe('a border that is on the page is held, moved and removed (TASK-0060)', 
       const straight = done(changeLine(moved, grip(a.line, 'to', 440 + off, 900)));
       expect(straight.steps.map(s => s.request)).toMatchObject([{kind: 'move', distance: 40}]);
       // − and + work on the place of an end and on the angle.
-      expect(xs(done(changeLine(plan, {line: border.ref, nudge: 'to', by: 1})), {request: plan.nextId, line: 0})).toEqual([400 + off, 404 + off]);
-      const turned = changeLine(plan, {line: border.ref, nudge: 'angle', by: 1});
-      expect(heldNumbers(heldLine(done(turned), turned.line)!).degrees).toBeCloseTo(1, 4);
+      const turnedByAngle = changeLine(plan, {line: border.ref, nudge: 'angle', by: 1});
+      expect(heldNumbers(heldLine(done(turnedByAngle), turnedByAngle.line)!).degrees).toBeCloseTo(1, 4);
+      expect(xs(done(changeLine(plan, {line: border.ref, nudge: 'to', by: 1})), {request: plan.nextId, line: 0})).toEqual([400 + off, 401 + off]);
       // An end grip near 15 degrees snaps to it.
       const snap = changeLine(plan, grip(border.ref, 'to', 400 + off + 800 * Math.tan((15.5 * Math.PI) / 180), 900, true));
       expect(snap.degrees).toBe(15);

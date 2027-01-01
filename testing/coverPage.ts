@@ -69,10 +69,10 @@ export function templateKindPage(kind: TemplateKind): PlanPage {
 /** The pixels of the template's ink in a window that no drawn black line covers and no white mark hides. */
 export function showingInk(ink: (x: number, y: number) => boolean, lines: {a: Point; b: Point; widthPx: number; white?: boolean}[], win: {left: number; top: number; right: number; bottom: number}): string[] {
   const out: string[] = [];
-  const near = lines.filter(l => Math.max(l.a.x, l.b.x) >= win.left - 100 && Math.min(l.a.x, l.b.x) <= win.right + 100 && Math.max(l.a.y, l.b.y) >= win.top - 100 && Math.min(l.a.y, l.b.y) <= win.bottom + 100);
+  const near = lines.filter(l => Math.max(l.a.x, l.b.x) >= win.left - 100 && Math.min(l.a.x, l.b.x) <= win.right + 100 && Math.max(l.a.y, l.b.y) >= win.top - 100 && Math.min(l.a.y, l.b.y) <= win.bottom + 100).map(l => ({a: l.a, b: l.b, widthPx: l.widthPx, white: !!l.white}));
   for (let y = win.top; y <= win.bottom; y++) {
     for (let x = win.left; x <= win.right; x++) {
-      if (ink(x, y) && !near.some(l => hits({a: l.a, b: l.b, widthPx: l.widthPx, white: !!l.white}, x, y))) {
+      if (ink(x, y) && !near.some(l => hits(l, x, y))) {
         out.push(x + ',' + y);
         if (out.length > 8) {
           return out;

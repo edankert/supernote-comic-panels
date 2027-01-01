@@ -35,6 +35,10 @@ class StandIn implements TemplateFilesDevice {
   };
   permitDelete = async () => this.call('permitDelete') && this.allowed;
   permit = async () => this.call('permit');
+  /** What getPageSize answers for the page added. */
+  addedSize: {width: number; height: number} | null = {width: 2560, height: 1920};
+  logs: string[] = [];
+  pageSize = async (_path: string, page: number) => (this.call('pageSize ' + page) ? this.addedSize : null);
   exists = async (p: string) => (p === FOLDER ? this.folder : this.files.has(p));
   listFiles = async (_f: string) => (this.call('listFiles') ? [...this.files.keys()] : null);
   modified = async (paths: string[]) => paths.map(p => this.files.get(p)?.modified ?? null);
@@ -64,7 +68,9 @@ class StandIn implements TemplateFilesDevice {
   };
   reload = async () => this.call('reload');
   wait = async () => {};
-  log = () => {};
+  log = (text: string) => {
+    this.logs.push(text);
+  };
 }
 
 describe('the list of saved templates (TASK-0122)', () => {
@@ -198,6 +204,19 @@ describe('the part of a picture a failed save left (TASK-0122)', () => {
 
 describe('a page with a saved template (TASK-0122)', () => {
   const open = {filePath: NOTE, page: 0};
+
+  it('TASK-0185: on a landscape page says in the log which size the added page has', async () => {
+    const dev = new StandIn();
+    dev.addedSize = {width: 1920, height: 2560};
+    expect(await addTemplatePage(dev, {...open, size: {width: 2560, height: 1920}}, path('Old'))).toEqual({outcome: 'added', page: 2});
+    expect(dev.logs).toEqual(['page added with ' + path('Old') + ': the open page is 2560 x 1920, the new page 1920 x 2560']);
+  });
+
+  it('TASK-0185: on an upright page asks for no size', async () => {
+    const dev = new StandIn();
+    await addTemplatePage(dev, {...open, size: {width: 1920, height: 2560}}, path('Old'));
+    expect(dev.calls).toEqual(['permit', 'saveNote', 'pageCount', 'insertNotePage 1 ' + path('Old'), 'pageCount', 'reload']);
+  });
 
   it('asks, saves the note, adds the page right after the open one and reads the count back', async () => {
     const dev = new StandIn();

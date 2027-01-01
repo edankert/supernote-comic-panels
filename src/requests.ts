@@ -1258,10 +1258,18 @@ export function whitePanels(plan: Plan): GapPanel[] {
  * are those of `whitePanels`; the places without a border (kept shapes, spots) have no side here, and a panel without four
  * straight sides (an L, say) gives none. Like `whitePanels`, for Draw and for the time the page waits, never for a tap.
  */
-export function borderSides(plan: Plan): BorderSide[] {
+/**
+ * Every closed panel of the plan with its sides as measured: the one source for "Layer", which writes a line for each side
+ * (`borderSides`), and for "Template", which paints them (`panel-picture.ts`). The area outside all panels can be among
+ * them; it never has four straight sides. It builds the walls and may measure every panel.
+ */
+export function panelsAfter(plan: Plan): KeptPanel[] {
   const walls = planWalls(plan);
-  const changes = planChanges(plan);
-  const panels = keptForSpot(plan, walls) ?? keptPanels(measureOutlines(walls, contextOf(plan.page, changes)));
+  return keptForSpot(plan, walls) ?? keptPanels(measureOutlines(walls, contextOf(plan.page, planChanges(plan))));
+}
+
+export function borderSides(plan: Plan): BorderSide[] {
+  const panels = panelsAfter(plan);
   const ink = plan.page.ink;
   const out: BorderSide[] = [];
   for (const k of panels) {
@@ -3155,7 +3163,7 @@ function slantPairOnOutlines(plan: Plan, at: BorderHeld): ReturnType<typeof join
  * 1) on the place of an end, on the angle, or `across`, which moves the whole line as its middle grip does (TASK-0141). With `together`, the selected panels, the pieces in line
  * are held as one with it (`alongWith`, TASK-0147); without it the held line moves alone. `place` puts the line there.
  */
-export type LineAsk = {line: HeldRef; together?: Point[]} & ({grip: LineGrip; to: Point; snap: boolean} | {nudge: 'from' | 'to' | 'angle' | 'across'; by: 1 | -1} | {place: PageLine});
+export type LineAsk = {line: HeldRef; together?: Point[]} & ({grip: LineGrip; to: Point; snap: boolean} | {nudge: 'from' | 'to' | 'across' | 'angle'; by: 1 | -1; about?: LineGrip} | {place: PageLine});
 
 /**
  * The answer to a `LineAsk`. `line` is the line's name afterwards, which is a new one for a line of a Grid and for a
@@ -3210,7 +3218,7 @@ function moveAll(plan: Plan, ask: LineAsk & {grip: LineGrip; to: Point}, held: H
 function turnAll(plan: Plan, ask: LineAsk, along: AlongLine[]): LineAttempt {
   const whole = wholeLine(plan, ask.line, ask.together as Point[]) as WholeLine;
   const same: LineAttempt = {plan, message: '', refused: [], report: {}, from: plan.steps.length + 1, requests: plan.steps.length, line: ask.line, snapped: null, degrees: null};
-  const next = 'grip' in ask ? moveGrip(whole, ask.grip, ask.to) : 'nudge' in ask && ask.nudge !== 'across' ? nudgeLine(whole, ask.nudge, ask.by) : null;
+  const next = 'grip' in ask ? moveGrip(whole, ask.grip, ask.to) : 'nudge' in ask && ask.nudge !== 'across' ? nudgeLine(whole, ask.nudge, ask.by, ask.about) : null;
   if (!next) {
     return {...same, plan: null};
   }
@@ -3306,7 +3314,7 @@ function sameOn(before: Plan, plan: Plan, ref: HeldRef): HeldRef | null {
 function changeAlone(plan: Plan, ask: LineAsk, held: HeldPageLine | null, skip: ((target: SnapTarget, at: number) => boolean) | null): LineAttempt {
   const none = {line: ask.line, snapped: null, degrees: null};
   const same: LineAttempt = {plan, message: '', refused: [], report: {}, from: plan.steps.length + 1, requests: plan.steps.length, ...none};
-  const next = held && ('place' in ask ? ask.place : 'grip' in ask ? moveGrip(held, ask.grip, ask.to) : ask.nudge === 'across' ? null : nudgeLine(held, ask.nudge, ask.by));
+  const next = held && ('place' in ask ? ask.place : 'grip' in ask ? moveGrip(held, ask.grip, ask.to) : ask.nudge === 'across' ? null : nudgeLine(held, ask.nudge, ask.by, ask.about));
   if (!held || !next) {
     return {...same, plan: null};
   }
@@ -4390,7 +4398,7 @@ function slantPlaces(plan: Plan, line: HeldPageLine): SlantPlaces {
         if (!found?.across || found.direction !== direction || own(heldMiddle(found))) {
           continue;
         }
-        places.points.push(...found.ends.filter(p => !own(p)));
+        places.points.push(...found.ends.filter(p => !own(p)).map(p => ({...p, on: found.ends})));
         // A gap of the same row is not one to carry on: the line would run onto it.
         const [a, b] = found.ends.map(e => alongOf(line, e));
         if (!isStraight(found) && Math.min(b, to) - Math.max(a, from) < (to - from) / 2) {

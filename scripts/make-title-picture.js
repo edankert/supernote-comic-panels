@@ -185,7 +185,7 @@ function paint() {
   });
 
   const facts = [
-    'Twelve page layouts, or a grid of up to 6 by 6 panels',
+    '42 page layouts for an upright note, 36 for landscape',
     'Panels can be split, merged, moved and slanted',
     'Borders in ten widths: black, dark grey or light grey',
     'Panels are drawn on a layer or in the page template',

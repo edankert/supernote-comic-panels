@@ -489,6 +489,8 @@ async function placeSticker(dev: RebuildDevice, path: string, strokes: MadeStrok
     return {kind: 'lost', step: 'no selection box came for the sticker'};
   }
   const shift = await shiftOf(dev, strokes);
+  // Left as it was for landscape pages (TASK-0185): no page calls this file. Before one does, `boxFor` needs the page's size
+  // and the sticker needs `stickerShift`, as in `placeSticker` of src/supernote.ts.
   const to = shift === null ? boxFor(boxOfPoints(strokes.flatMap(s => s.points)) as Rect, box) : boxMovedBack(box, shift);
   if (!sameBox(to, box) && !(await dev.moveLasso(to))) {
     if (await dev.deleteLasso()) {

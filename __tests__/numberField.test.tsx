@@ -6,19 +6,31 @@ import React, {useState} from 'react';
 import {Keyboard, Pressable, TextInput} from 'react-native';
 import TestRenderer, {act} from 'react-test-renderer';
 import {NumberField, commitTypedNumber} from '../src/NumberField';
+import {STRAY_HIDE_MS} from '../src/TapToType';
+import {fieldNamed, fieldValue, openField} from '../testing/fields';
 
 let tree: TestRenderer.ReactTestRenderer;
 const sent: number[] = [];
 let hide: (() => void)[] = [];
+let came: (() => void)[] = [];
 
 beforeEach(() => {
   sent.length = 0;
   hide = [];
+  came = [];
   jest.spyOn(Keyboard, 'addListener').mockImplementation(((event: string, run: () => void) => {
     if (event === 'keyboardDidHide') {
       hide.push(run);
     }
-    return {remove: () => (hide = hide.filter(h => h !== run))};
+    if (event === 'keyboardDidShow') {
+      came.push(run);
+    }
+    return {
+      remove: () => {
+        hide = hide.filter(h => h !== run);
+        came = came.filter(h => h !== run);
+      },
+    };
   }) as never);
 });
 afterEach(() => jest.restoreAllMocks());
@@ -42,16 +54,23 @@ const show = (start: number | 'mixed' = 48, min?: number, max?: number) =>
   act(() => {
     tree = TestRenderer.create(<Held start={start} min={min} max={max} />);
   });
-const input = () => tree.root.findByType(TextInput);
-const shown = () => input().props.value as string;
+/** The text box of the field, tapped first when nobody types in it. */
+const input = () => openField(tree.root, 'Horizontal gap');
+const shown = () => fieldValue(tree.root, 'Horizontal gap');
+const boxes = () => tree.root.findAllByType(TextInput).length;
 const button = (label: string) => tree.root.findAllByType(Pressable).find(p => p.props.accessibilityLabel === label)!;
 const press = (label: string) => act(() => button(label).props.onPress());
 const off = (label: string) => !!button(label).props.disabled;
 const type = (text: string) => {
-  act(() => input().props.onFocus());
-  act(() => input().props.onChangeText(text));
+  const box = input();
+  act(() => box.props.onChangeText(text));
 };
-const done = () => act(() => input().props.onSubmitEditing());
+const done = () => {
+  const box = input();
+  act(() => box.props.onSubmitEditing());
+};
+const keyboardShows = () => act(() => came.forEach(h => h()));
+const keyboardHides = () => act(() => [...hide].forEach(h => h()));
 
 it('shows the number with px, and − and + change it by 1 up to the limits', () => {
   show(13);
@@ -71,18 +90,19 @@ it('takes a typed number on "done", and the keyboard is the one for numbers', ()
   type('37');
   expect([shown(), sent]).toEqual(['37', []]);
   done();
-  expect([shown(), sent]).toEqual(['37 px', [37]]);
-  // The field loses the focus after "done": the number is not sent twice.
-  act(() => input().props.onBlur());
-  expect(sent).toEqual([37]);
+  expect([shown(), sent, boxes()]).toEqual(['37 px', [37], 0]);
 });
 
 it('takes it when the field is left, when the keyboard is closed and when the page is left, once each', () => {
   show();
   type('20');
-  act(() => input().props.onBlur());
+  const box = input();
+  act(() => box.props.onBlur());
+  expect(boxes()).toBe(0);
   type('30');
-  act(() => hide.forEach(h => h()));
+  keyboardShows();
+  keyboardHides();
+  expect(boxes()).toBe(0);
   type('40');
   act(() => tree.unmount());
   expect(sent).toEqual([20, 30, 40]);
@@ -142,13 +162,41 @@ it('a field that was only tapped counts for nothing, also when the number change
   act(() => {
     tree = TestRenderer.create(field(48));
   });
-  act(() => input().props.onFocus());
+  const box = input();
   act(() => tree.update(field(30)));
   expect(shown()).toBe('30');
-  act(() => input().props.onBlur());
+  act(() => box.props.onBlur());
   expect([sent, shown()]).toEqual([[], '30 px']);
-  act(() => input().props.onFocus());
+  input();
   act(() => tree.update(field(96)));
   press('Horizontal gap −');
   expect(sent).toEqual([95]);
+});
+
+// TASK-0213: the number is plain text until it is tapped, so the Supernote has no text box to show in black and white.
+it('is plain text until tapped, named and with its value for a screen reader, and a text box with everything selected after', () => {
+  show(48);
+  const plain = () => fieldNamed(tree.root, 'Horizontal gap')!;
+  expect([boxes(), plain().props.accessibilityRole, plain().props.accessibilityValue, plain().props.children]).toEqual([0, 'button', {text: '48 px'}, '48 px']);
+  const box = input();
+  expect([boxes(), box.props.value, box.props.autoFocus, box.props.selectTextOnFocus, box.props.returnKeyType]).toEqual([1, '48', true, true, 'done']);
+});
+
+it('a "keyboard closed" that still comes from the box before does not close a box just opened; a later one does', () => {
+  let now = 1000;
+  jest.spyOn(Date, 'now').mockImplementation(() => now);
+  show(48);
+  type('20');
+  keyboardHides();
+  expect([boxes(), sent]).toEqual([1, []]);
+  now += STRAY_HIDE_MS;
+  keyboardHides();
+  expect([boxes(), sent, shown()]).toEqual([0, [20], '20 px']);
+});
+
+it('− or + while typing leaves the box', () => {
+  show(48);
+  type('20');
+  press('Horizontal gap +');
+  expect([boxes(), sent, shown()]).toEqual([0, [21], '21 px']);
 });

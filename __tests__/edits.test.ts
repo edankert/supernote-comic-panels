@@ -1,3 +1,4 @@
+import '../testing/plainGrids';
 import {LAYOUTS, layoutPanels, sameMargins, type LayoutId, sameGaps} from '../src/layouts';
 import {findPanel} from '../src/panels';
 import {applyPageStrokes, cellIn, emptyGrid, inkMapFromRaw, regionBounds, type CellGrid, type PageStroke} from '../src/pixels';
@@ -17,7 +18,6 @@ import {
   MERGE_SLANTED_GAP_MESSAGE,
   userStraightLines,
   angleLabel,
-  lineReadout,
   WHITE_PEN,
   NOTHING_DRAWN_MESSAGE,
   NOT_FOUR_REMOVE_MESSAGE,
@@ -224,7 +224,7 @@ describe('the four ways to split a rectangular panel', () => {
     expect(findPanel(after, {x: gx, y: 300}).kind).toBe('none');
   });
 
-  it('Layout fits each of the twelve layouts inside the panel, and the finder sees each of its panels', () => {
+  it('Layout fits each of the layouts inside the panel, and the finder sees each of its panels', () => {
     // "One panel" makes no split on a panel with a border, as Grid 1 by 1 does.
     expect(planSplit(walls, [select(walls, middle(P))], {kind: 'layout', layout: 'one'}, OPTIONS)).toEqual({change: null, refused: []});
     for (const layout of LAYOUTS.filter(l => l.cells.length > 1)) {
@@ -2051,10 +2051,6 @@ describe('a straight line snaps to the panel and the gaps beside it (TASK-0038)'
       ['two-thirds', 499],
       ['quarter', 251.5],
       ['three-quarters', 548.5],
-      ['fifth', 221.8],
-      ['two-fifths', 340.6],
-      ['three-fifths', 459.4],
-      ['four-fifths', 578.2],
     ].sort((p, q) => (p[1] as number) - (q[1] as number)));
     expect(SNAP_REACH_PX).toBe(40);
   });
@@ -2100,7 +2096,7 @@ describe('a straight line snaps to the panel and the gaps beside it (TASK-0038)'
 
   it('in a panel with four straight sides the targets are the middle and the thirds of its sides', () => {
     const walls = emptyGrid(PAGE);
-    expect(snapTargets(walls, {shape: {corners: []} as unknown as QuadFrame, frame: null, own: {}}, 'sideBySide', null).map(t => t.kind).sort()).toEqual(['middle', 'third', 'two-thirds', 'quarter', 'three-quarters', 'fifth', 'two-fifths', 'three-fifths', 'four-fifths'].sort());
+    expect(snapTargets(walls, {shape: {corners: []} as unknown as QuadFrame, frame: null, own: {}}, 'sideBySide', null).map(t => t.kind).sort()).toEqual(['middle', 'third', 'two-thirds', 'quarter', 'three-quarters'].sort());
   });
 });
 
@@ -3083,19 +3079,25 @@ describe('a held line moves, slants and shows its numbers (TASK-0059)', () => {
     expect(straight.a.x).toBe(straight.b.x);
   });
 
-  it('− and + move an end 4 px, and turn the line about its middle to the next whole degree', () => {
-    expect(NUDGE_PX).toBe(4);
-    expect(nudgeLine(hold(down(340)), 'from', 1)).toEqual(down(344, 340));
-    expect(nudgeLine(hold(down(340, 420)), 'to', -1)).toEqual(down(340, 416));
-    expect(nudgeLine(hold(across(300, 360)), 'from', -1)).toEqual(across(296, 360));
+  it('− and + move an end 1 px, and turn the line to the next whole degree: about its middle, or about the other end (TASK-0205, TASK-0206)', () => {
+    expect(NUDGE_PX).toBe(1);
+    expect(nudgeLine(hold(down(340)), 'from', 1)).toEqual(down(341, 340));
+    expect(nudgeLine(hold(down(340, 420)), 'to', -1)).toEqual(down(340, 419));
+    expect(nudgeLine(hold(across(300, 360)), 'from', -1)).toEqual(across(299, 360));
     for (const line of [down(340), down(340, 420), down(420, 340), across(300), across(300, 360)]) {
       const held = hold(line);
       const before = heldNumbers(held);
       for (const by of [-1, 1] as const) {
+        const next = by > 0 ? Math.floor(before.degrees) + 1 : Math.ceil(before.degrees) - 1;
         const turned = nudgeLine(held, 'angle', by) as PageLine;
         const after = numbersOf(held, turned);
-        expect(after.degrees).toBeCloseTo(by > 0 ? Math.floor(before.degrees) + 1 : Math.ceil(before.degrees) - 1, 6);
+        expect(after.degrees).toBeCloseTo(next, 6);
         expect((after.from + after.to) / 2).toBeCloseTo((before.from + before.to) / 2, 6);
+        for (const [selected, stays] of [['from', 'to'], ['to', 'from']] as const) {
+          const about = numbersOf(held, nudgeLine(held, 'angle', by, selected) as PageLine);
+          expect([about.degrees, about[stays]].map(v => Math.round(v * 1000) / 1000)).toEqual([next, before[stays]]);
+          expect(about[selected]).not.toBeCloseTo(before[selected], 3);
+        }
         if (before.from === before.to) {
           // Turned back, a straight line is straight again and not a hair off.
           const back = numbersOf(held, nudgeLine({...held, ends: [turned.a, turned.b]}, 'angle', by === 1 ? -1 : 1) as PageLine);
@@ -3106,12 +3108,7 @@ describe('a held line moves, slants and shows its numbers (TASK-0059)', () => {
     }
   });
 
-  it('the readout of a straight and of a slanted line, each way', () => {
-    const shown = (line: PageLine) => lineReadout(line.direction, heldNumbers(hold(line))).map(r => r.name + ' ' + r.value);
-    expect(shown(down(340))).toEqual(['Top end 340 px', 'Bottom end 340 px', 'Angle 0°']);
-    expect(shown(down(340, 420))).toEqual(['Top end 340 px', 'Bottom end 420 px', 'Angle 5.7°']);
-    expect(shown(down(420, 340))[2]).toBe('Angle −5.7°');
-    expect(shown(across(300, 360))).toEqual(['Left end 300 px', 'Right end 360 px', 'Angle 5.7°']);
+  it('an angle reads in tenths, and as 0 when it is less than one', () => {
     expect([15, -30, 0.04, -0.04].map(angleLabel)).toEqual(['15°', '−30°', '0°', '0°']);
   });
 
@@ -3124,9 +3121,12 @@ describe('a held line moves, slants and shows its numbers (TASK-0059)', () => {
     };
     // The middle of A lies at 330 and one third of B at 341; the middle of B at 431 and two thirds of A at 407.
     expect(snapAt(325)).toEqual(['middle', 330, 330]);
-    expect(snapAt(440)).toEqual(['middle', 431, 431]);
+    // 440 lies 4 px from three quarters of A (444) and 9 from the middle of B; with no fifths the quarters pull further.
+    expect(snapAt(440)).toEqual(['three-quarters', 444, 444]);
+    expect(snapAt(434)).toEqual(['middle', 431, 431]);
     expect(snapAt(350)?.[0]).toBe('third');
-    expect(snapAt(464)?.[0]).toBe('four-fifths');
+    // Four fifths of B lay here; no place any more.
+    expect(snapAt(464)).toBeNull();
     // Only the panels the line crosses count: at 600 it crosses B alone.
     expect(snapAt(431)?.[0]).toBe('middle');
     expect(snapAt(450, [panels[0]])?.[0]).toBe('three-quarters');
@@ -3140,8 +3140,8 @@ describe('a held line moves, slants and shows its numbers (TASK-0059)', () => {
     expect(linesOf({kind: 'grid', across: 2, down: 2})).toEqual([[[400, 100], [400, 900]], [[100, 500], [700, 500]]]);
     expect(linesOf({kind: 'grid', across: 1, down: 1})).toEqual([]);
     // The line under the wide panel starts at the lower line of the gap above it.
-    expect(linesOf({kind: 'layout', layout: 'wideTop'})).toEqual([[[100, 500], [700, 500]], [[400, 524], [400, 900]]]);
-    expect(linesOf({kind: 'layout', layout: 'tallLeft'})).toEqual([[[400, 100], [400, 900]], [[424, 500], [700, 500]]]);
+    expect(linesOf({kind: 'layout', layout: 'up:AA/BC'})).toEqual([[[100, 500], [700, 500]], [[400, 524], [400, 900]]]);
+    expect(linesOf({kind: 'layout', layout: 'up:AB/AC'})).toEqual([[[400, 100], [400, 900]], [[424, 500], [700, 500]]]);
   });
 });
 

@@ -7,6 +7,14 @@
  * gives the list from before an insertElements until reloadFile.
  */
 import type {Point, Rect} from '../src/geometry';
+import drawCalls from './drawCalls.json';
+import {replacement, panelLines} from '../src/panel-lines';
+import {foreseenNoUndo} from '../src/drawWhite';
+import {readStrokePlaces} from '../src/stroke-places';
+import {noUndoWarning} from '../src/plan';
+import type {DrawPanels} from '../src/draw-panels';
+import {Dimensions} from 'react-native';
+import {fileShare} from '../src/plan';
 import {sameGaps} from '../src/layouts';
 
 type El = {
@@ -22,6 +30,8 @@ type El = {
 };
 type Box = {left: number; top: number; right: number; bottom: number};
 type StandInLayer = {layerId: number; name: string; isCurrentLayer: boolean; isVisible: boolean};
+
+jest.mock('../src/sticker-file', () => ({...jest.requireActual('../src/sticker-file'), stickerInkStart: async () => mockInkStart()}));
 
 const mockNote = {
   layers: [] as StandInLayer[],
@@ -104,6 +114,66 @@ const mockNote = {
   selection: new Map<number, Point[]>(),
   /** When set, the selection of a sticker answers each written point through this, less the sticker's move (TASK-0182). */
   selRead: null as ((p: Point) => Point) | null,
+  /** The page's size: a sticker lands in its middle. */
+  size: {width: 1000, height: 1200},
+  /**
+   * On a landscape page the Supernote measures a sticker as if the page were upright: its box stops at the short side,
+   * from the left of the lines, while the lines stay whole (seen on a Manta of 2560 x 1920, supernote-plugins-common
+   * REF-0004). False stands for a model that does not do this, which nobody has seen.
+   */
+  cuts: true,
+  /** The rectangles of each lassoElements. */
+  lassoRects: [] as Box[],
+  /**
+   * The tablet held the other way than the page (TASK-0188): a sticker goes in with its lines, pen width and box at the
+   * page's short side / long side (measured on a Manta). The window says so too.
+   */
+  other: false,
+  /**
+   * What the selection of a sticker put in small answers: the points as they are on the page, or those from before it was
+   * shrunk. Which the Supernote gives is not known, so both are tried.
+   */
+  reads: 'small' as 'small' | 'full',
+  /** The smallest selection, taken before or after the shrink (not known which), or none. */
+  smallest: null as 'before' | 'after' | null,
+  /** When true, resizeLassoRect moves the selection and leaves its lines the size they have. */
+  keepsSize: false,
+  /** How far the box reaches past the lines' extents. 2, with half of a 6 px pen, gives the 5 px a side measured on a Manta. */
+  margin: 8,
+  /** What getStickerSize answers: the full size of the sticker file, a refusal, nothing, or a size given here. */
+  sizeAnswer: 'file' as 'file' | 'refused' | 'silent' | {width: number; height: number},
+  /**
+   * When true, the file of a sticker made larger is smaller than its lines where they reach past the larger page, as the
+   * Manta's was on 2027-01-01 (TASK-0219): by 133 px on each side of the file that has such a line.
+   */
+  cutsPast: false,
+  /** A sticker as measured on a Manta: the size of its file, its box, and the page point at the box's left top, full size. */
+  measured: null as {file: {width: number; height: number}; box: {width: number; height: number}; from: Point} | null,
+};
+/** The size of the file of the sticker: its lines with the margin, on a landscape page cut at the short side, unshrunk. */
+const mockFileSize = () => {
+  if (mockNote.measured) {
+    return mockNote.measured.file;
+  }
+  const b = mockExtents(mockNote.sticker);
+  const {width, height} = mockNote.size;
+  const side = (n: number) => Math.max(Math.round(n + 2 * mockNote.margin), mockNote.smallest ? 180 : 0);
+  // Held the other way a file wider than the short side was seen whole (seen on a Manta, TASK-0191).
+  const k = Math.max(width, height) / Math.min(width, height);
+  const cut = (low: number, high: number, page: number) => (mockNote.cutsPast && mockNote.other && (low < -24 || high > page * k + 24) ? 133 : 0);
+  return {
+    width: side(width > height && !mockNote.other ? Math.min(b.right - b.left, height) : b.right - b.left) - cut(b.left, b.right, width),
+    height: side(b.bottom - b.top) - cut(b.top, b.bottom, height),
+  };
+};
+/** How far inside the sticker file its points begin, which the file says (`stickerInkStart`). */
+const mockInkStart = () => {
+  const points = mockNote.sticker.flatMap(e => mockPoints(e));
+  const b = mockExtents(mockNote.sticker);
+  const file = mockFileSize();
+  // A file held at the smallest selection has its ink in the middle.
+  const around = (side: number, ink: number) => Math.max(mockNote.margin, (side - ink) / 2);
+  return {x: Math.min(...points.map(p => p.x)) - b.left + around(file.width, b.right - b.left), y: Math.min(...points.map(p => p.y)) - b.top + around(file.height, b.bottom - b.top)};
 };
 /** The page read: stored in units of the page's size minus one, read with the size. Across runs from the right edge. */
 const mockPageRead = (p: Point): Point => ({
@@ -243,26 +313,82 @@ jest.mock('sn-plugin-lib', () => ({
         }
         // In the middle of the page (1000 x 1200), on the open layer, in its own order.
         const b = mockExtents(mockNote.sticker);
-        const dx = Math.round(500 - (b.left + b.right) / 2);
-        const dy = Math.round(600 - (b.top + b.bottom) / 2);
+        const dx = Math.round(mockNote.size.width / 2 - (b.left + b.right) / 2);
+        const dy = Math.round(mockNote.size.height / 2 - (b.top + b.bottom) / 2);
         mockNote.held = mockNote.sticker.map(e => ({...mockMove(e, p => ({x: p.x + dx, y: p.y + dy})), layerNum: mockNote.stickerLandsOn ?? mockOpen(), numInPage: mockNote.next++}));
         mockNote.page = [...mockNote.page, ...mockNote.held];
         const sel = mockNote.selRead;
         mockNote.selection = new Map(sel ? mockNote.held.map((el, i) => [el.numInPage, mockPoints(mockNote.sticker[i]).map(p => ({x: sel(p).x + dx, y: sel(p).y + dy}))]) : []);
-        mockNote.box = {left: Math.floor(b.left + dx - 8), top: Math.floor(b.top + dy - 8), right: Math.ceil(b.right + dx + 8), bottom: Math.ceil(b.bottom + dy + 8)};
+        const whole = mockNote.held;
+        const pad = mockNote.margin;
+        mockNote.box = {left: Math.floor(b.left + dx - pad), top: Math.floor(b.top + dy - pad), right: Math.ceil(b.right + dx + pad), bottom: Math.ceil(b.bottom + dy + pad)};
+        const {width, height} = mockNote.size;
+        if (mockNote.cuts && width > height && !mockNote.other) {
+          // A GUESS, never tried: lines that all lie right of the width the Supernote measures give no box at all.
+          mockNote.box = b.left >= height ? null : {...mockNote.box, right: Math.min(mockNote.box.right, mockNote.box.left + height + 10)};
+        }
+        const share = mockNote.other ? Math.min(width, height) / Math.max(width, height) : 1;
+        const least = (r: Box, side: number): Box => {
+          const [w, h] = [Math.max(side, r.right - r.left), Math.max(side, r.bottom - r.top)];
+          const [x, y] = [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
+          return {left: Math.round(x - w / 2), top: Math.round(y - h / 2), right: Math.round(x + w / 2), bottom: Math.round(y + h / 2)};
+        };
+        if (mockNote.box && mockNote.smallest === 'before') {
+          mockNote.box = least(mockNote.box, 180);
+        }
+        if (mockNote.box && share !== 1) {
+          // Smaller from the left and top edges of the box, in whole pixels (the Manta's box kept its corner).
+          const box = mockNote.box;
+          const [cx, cy] = [box.left, box.top];
+          const small = (p: Point) => ({x: Math.round(cx + (p.x - cx) * share), y: Math.round(cy + (p.y - cy) * share)});
+          mockNote.held = whole.map(e => ({...mockMove(e, small), geometry: {...mockMove(e, small).geometry!, penWidth: Math.round(e.geometry!.penWidth * share)}}));
+          mockNote.page = [...mockNote.before, ...mockNote.held];
+          if (mockNote.reads === 'full') {
+            mockNote.selection = new Map(whole.map(e => [e.numInPage, mockPoints(e)]));
+          }
+          const [from, to] = [small({x: box.left, y: box.top}), small({x: box.right, y: box.bottom})];
+          mockNote.box = {left: from.x, top: from.y, right: to.x, bottom: to.y};
+        }
+        if (mockNote.box && mockNote.smallest === 'after') {
+          mockNote.box = least(mockNote.box, 180);
+        }
+        const measured = mockNote.measured;
+        if (measured) {
+          // The box and the lines exactly as measured: the lines lie in the box as in the full-size one, three quarters as large.
+          const [left, top] = [200, 300];
+          const factor = measured.box.width / measured.file.width;
+          const at = (p: Point) => ({x: Math.round(left + (p.x - dx - measured.from.x) * factor), y: Math.round(top + (p.y - dy - measured.from.y) * factor)});
+          mockNote.held = whole.map(e => ({...mockMove(e, at), geometry: {...mockMove(e, at).geometry!, penWidth: Math.round(e.geometry!.penWidth * factor)}}));
+          mockNote.page = [...mockNote.before, ...mockNote.held];
+          mockNote.box = {left, top, right: left + measured.box.width, bottom: top + measured.box.height};
+        }
         return true;
       }),
+    getStickerSize: async () => {
+      if (mockNote.sizeAnswer === 'silent') {
+        mockNote.calls.push('getStickerSize');
+        return new Promise(() => {});
+      }
+      if (mockNote.sizeAnswer === 'refused') {
+        mockNote.calls.push('getStickerSize');
+        return {success: false, error: {code: 100, message: 'refused'}};
+      }
+      return mockAnswer('getStickerSize', () => (mockNote.sizeAnswer === 'file' ? mockFileSize() : mockNote.sizeAnswer));
+    },
     getLassoRect: async () => mockAnswer('getLassoRect', () => mockNote.beforeMove?.box ?? mockNote.box ?? undefined),
     resizeLassoRect: async (to: Box) =>
       mockAnswer('resizeLassoRect', () => {
         const box = mockNote.box!;
         mockNote.resizes.push({to, box});
         // A change of size scales the lines, as on the device; a move shifts them.
-        const sx = (to.right - to.left) / (box.right - box.left);
-        const sy = (to.bottom - to.top) / (box.bottom - box.top);
+        const sx = mockNote.keepsSize ? 1 : (to.right - to.left) / (box.right - box.left);
+        const sy = mockNote.keepsSize ? 1 : (to.bottom - to.top) / (box.bottom - box.top);
         const slip = mockNote.slip ?? {x: 0, y: 0};
         mockNote.beforeMove ??= {box, held: mockNote.held!};
-        const moved = mockNote.held!.map(e => mockMove(e, p => ({x: to.left + (p.x - box.left) * sx + slip.x, y: to.top + (p.y - box.top) * sy + slip.y})));
+        const moved = mockNote.held!.map(e => {
+          const at = mockMove(e, p => ({x: to.left + (p.x - box.left) * sx + slip.x, y: to.top + (p.y - box.top) * sy + slip.y}));
+          return at.geometry && sx !== 1 ? {...at, geometry: {...at.geometry, penWidth: Math.round(at.geometry.penWidth * sx)}} : at;
+        });
         mockNote.page = mockNote.page.map(e => moved.find(m => m.numInPage === e.numInPage) ?? e);
         mockNote.held = moved;
         mockNote.box = to;
@@ -284,6 +410,7 @@ jest.mock('sn-plugin-lib', () => ({
       mockAnswer('lassoElements', () => {
         mockNote.beforeMove = null;
         mockNote.selection = new Map();
+        mockNote.lassoRects.push(r);
         mockNote.held = mockNote.page.filter(e => e.layerNum === mockOpen() && mockTouches(e, r));
         mockNote.box = r;
         mockNote.before = null;
@@ -294,7 +421,13 @@ jest.mock('sn-plugin-lib', () => ({
         mockNote.held
           ? ((mockNote.beforeMove?.held ?? mockNote.held) as El[]).slice(mockNote.lassoMisses && mockNote.box && mockNote.box.right - mockNote.box.left >= 1000 ? 1 : 0).map(e => {
               const own = mockNote.selection.get(e.numInPage);
-              const read = own ? {...e, geometry: {...e.geometry!, points: own}} : mockAsRead([e])[0];
+              let read = own ? {...e, geometry: {...e.geometry!, points: own}} : mockAsRead([e])[0];
+              const {width, height} = mockNote.size;
+              // A new sticker of a landscape page is read in other units, as the Manta did (TASK-0189). The Manta reads
+              // at full size; a read at the small size is another Supernote's way, taken to be in the right units.
+              if (mockNote.cuts && width > height && read.geometry && mockNote.before && !(mockNote.other && mockNote.reads === 'small')) {
+                read = mockMove(read, p => ({x: Math.round((p.x * width) / height), y: Math.round((p.y * height) / width)}));
+              }
               const out: Partial<El> = mockNote.noUserData ? {...read, userData: undefined} : {...read};
               if (mockNote.noLayerNum) {
                 delete out.layerNum;
@@ -400,7 +533,7 @@ import {
 } from '../src/plan';
 import {drawPlan} from '../src/supernote';
 import {everyOwnLine} from '../src/plan';
-import {PANELS_MISPLACED_TEXT, drawUnfinished, templateMayFollow} from '../src/template';
+import {LINES_ONLY_DONE_TEXT, drawUnfinished, noTemplateUnfinished, templateMayFollow} from '../src/template';
 import {READ_BACK_WAIT_MS} from '../src/plan';
 import {readShapeMark, shapeMarkSettings} from '../src/shapeMark';
 import type {KeptShape} from '../src/edits';
@@ -501,6 +634,354 @@ const landed = (id: string) =>
 const planned = (changes: PlannedChange[]) => plannedLines(changes).map(l => [l.a, l.b, l.penColor, l.units]);
 const idOf = () => readTag(mockNote.sticker[0]?.userData ?? tagged()[tagged().length - 1]?.userData)!.id;
 
+/** TASK-0188: the Supernote held the other way than the note, so the stand-in puts the sticker in small. */
+describe('a Draw with "Layer" with the tablet held the other way from the note', () => {
+  // The sticker file is opened to read where its points begin; the reading itself is tested in stickerFile.test.ts.
+  class OpensFile {
+    response = {size: 1, slice: () => ({}), close: () => {}};
+    onload = () => {};
+    open() {}
+    send() {
+      this.onload();
+    }
+  }
+  const global_ = globalThis as unknown as {XMLHttpRequest?: unknown};
+  let was: unknown;
+  beforeAll(() => {
+    was = global_.XMLHttpRequest;
+    global_.XMLHttpRequest = OpensFile;
+  });
+  afterAll(() => {
+    global_.XMLHttpRequest = was;
+  });
+  const SIZES = [
+    {width: 1920, height: 2560},
+    {width: 1404, height: 1872},
+    {width: 2560, height: 1920},
+    {width: 1872, height: 1404},
+  ];
+  type Size = {width: number; height: number};
+  const change = (lines: PlannedLine[]): LineChange => ({kind: 'split', points: [{x: 300, y: 300}], lines});
+  /** Black 6 px lines and one white mark, in the page's own width and height. */
+  const WHERE: [string, (size: Size) => PlannedLine[]][] = [
+    ['over the whole page', s => [black({x: 100, y: 97}, {x: s.width - 100, y: 97}), black({x: 100, y: s.height - 97}, {x: s.width - 100, y: s.height - 97}), black({x: 100, y: 97}, {x: 100, y: s.height - 97}), white({x: 400, y: 97}, {x: 600, y: 97})]],
+    ['in the right part', s => [black({x: s.width - 500, y: 200}, {x: s.width - 60, y: 200}), black({x: s.width - 500, y: 700}, {x: s.width - 60, y: 700})]],
+    ['as one short line', () => [black({x: 300, y: 500}, {x: 420, y: 500})]],
+    ['as one long line', s => [black({x: 100, y: 500}, {x: s.width - 100, y: 500})]],
+    ['as one slanted line', () => [black({x: 200, y: 300}, {x: 900, y: 1100})]],
+  ];
+  const READS = ['small', 'full', 'refused'] as const;
+  const all = SIZES.flatMap(size => WHERE.flatMap(([where, lines]) => READS.flatMap(read => [null, 'before' as const, 'after' as const].flatMap(smallest => (['told', 'refused'] as const).map(told => ({size, where, lines, read, smallest, told, wide: size.width + ' x ' + size.height}))))));
+  const draw = (size: Size, lines: PlannedLine[]) => drawPlan({...PAGE, size}, [change(lines)], {layer: PANELS, walls: emptyGrid(size), edgeLayers: [1]});
+  const set = (size: Size, read: (typeof READS)[number]) => {
+    startWith([]);
+    mockNote.size = size;
+    mockNote.other = true;
+    mockNote.margin = 2;
+    if (read === 'refused') {
+      const push = mockNote.calls.push.bind(mockNote.calls);
+      mockNote.calls.push = (name: string) => {
+        if (name === 'getLassoRect') {
+          mockNote.refuse = ['getLassoElements'];
+        }
+        return push(name);
+      };
+    } else {
+      mockNote.reads = read;
+    }
+  };
+
+  it.each(all)('$wide, lines $where, read $read, smallest box $smallest, size of the file $told', async ({size, lines, read, smallest, told}) => {
+    set(size, read);
+    mockNote.smallest = smallest;
+    mockNote.sizeAnswer = told === 'told' ? 'file' : 'refused';
+    const report = await draw(size, lines(size));
+    expect(report).toMatchObject({undo: 'works'});
+    expect(report.wrongSize).toBeUndefined();
+    expect(report.misplaced).toBeUndefined();
+    const want = change(lines(size));
+    const is = mockNote.page.filter(e => readTag(e.userData));
+    const wanted = planned([want]) as unknown as [Point, Point, number, number][];
+    expect(is).toHaveLength(wanted.length);
+    let worst = 0;
+    is.forEach((el, i) => {
+      const [a, b, , units] = wanted[i];
+      [a, b].forEach((p, end) => {
+        worst = Math.max(worst, Math.abs(el.geometry!.points[end].x - p.x), Math.abs(el.geometry!.points[end].y - p.y));
+      });
+      expect(Math.abs(el.geometry!.penWidth - units)).toBeLessThanOrEqual(units * 0.01 + 1);
+    });
+    // The stand-in rounds the points and the box when it shrinks, and Draw rounds the rectangle it asks for.
+    // The furthest end of all these cases is 2.33 px from its place.
+    expect(worst).toBeLessThanOrEqual(2.34);
+    if (told === 'told') {
+      // The sticker was made as much larger as the page is shown, so it came in at full size: no resize but a move.
+      for (const {to, box} of mockNote.resizes) {
+        expect([to.right - to.left, to.bottom - to.top]).toEqual([box.right - box.left, box.bottom - box.top]);
+      }
+      expect(mockNote.resizes.length).toBeLessThanOrEqual(1);
+    } else {
+      // The way out: the sticker at the page size comes in small and one resize asks for the full size.
+      expect(mockNote.resizes).toHaveLength(1);
+      const [{to, box}] = mockNote.resizes;
+      expect(to.right - to.left).toBeGreaterThan(box.right - box.left);
+    }
+    expect(logged().filter(l => /^CPTIME sticker: size: box .*used 0\.(75|833).*asked for .*read after: lines at (1|0\.99\d*|1\.00\d*) of their length$/.test(l))).toHaveLength(1);
+  });
+
+  /** The two Draws seen on a Manta, 2026-12-30: a full-page Grid (supernote-plugins-common REF-0004). */
+  const MEASURED = [
+    {held: 'a landscape note, the tablet upright', size: SIZES[2], file: {width: 1930, height: 1932}, box: {width: 1447, height: 1449}, to: {left: -6, top: -6, right: 1923, bottom: 1926}},
+    {held: 'an upright note, the tablet sideways', size: SIZES[0], file: {width: 1930, height: 2570}, box: {width: 1448, height: 1927}, to: {left: -5, top: -4, right: 1926, bottom: 2565}},
+  ];
+
+  it.each(MEASURED)('$held: asks for exactly the rectangle that was seen to work', async ({size, file, box, to}) => {
+    set(size, 'refused');
+    mockNote.measured = {file, box, from: {x: to.left, y: to.top}};
+    const grid = [0, size.height / 2, size.height].map(y => black({x: 0, y}, {x: size.width, y})).concat([0, size.width / 2, size.width].map(x => black({x, y: 0}, {x, y: size.height})));
+    const report = await draw(size, grid);
+    expect(mockNote.resizes.map(r => r.to)).toEqual([to]);
+    expect(report.wrongSize).toBeUndefined();
+    expect(report.misplaced).toBeUndefined();
+    expect(logged().filter(l => /sticker: size/.test(l))).toEqual([expect.stringMatching(/by the sticker file 0\.75, by the box 0\.75/)]);
+    mockNote.page.filter(e => readTag(e.userData)).forEach((el, i) => {
+      [grid[i].a, grid[i].b].forEach((p, end) => {
+        expect(Math.abs(el.geometry!.points[end].x - p.x)).toBeLessThanOrEqual(2);
+        expect(Math.abs(el.geometry!.points[end].y - p.y)).toBeLessThanOrEqual(2);
+      });
+    });
+  });
+
+  it.each([
+    ['refused', 'refused' as const],
+    ['a size of nothing', {width: 0, height: 0}],
+    ['a size that fits neither', {width: 40, height: 60}],
+  ])('the size of the file is %s: Draw goes by the box as before', async (_name, answer) => {
+    set(SIZES[0], 'small');
+    mockNote.sizeAnswer = answer;
+    const report = await draw(SIZES[0], WHERE[0][1](SIZES[0]));
+    expect(report).toMatchObject({undo: 'works'});
+    expect(report.wrongSize).toBeUndefined();
+    expect(logged().some(l => /by the sticker file not told, by the box 0\.75/.test(l))).toBe(true);
+  });
+
+  it('the size of the file gets no answer: after 5 s Draw goes on by the box', async () => {
+    set(SIZES[0], 'small');
+    mockNote.sizeAnswer = 'silent';
+    const report = await draw(SIZES[0], WHERE[0][1](SIZES[0]));
+    expect(report).toMatchObject({undo: 'works'});
+    expect(report.wrongSize).toBeUndefined();
+    expect(logged().some(l => /the size of the sticker gave no answer in 5 s/.test(l))).toBe(true);
+  });
+
+  it('the size of the file counts over a box that does not tell', async () => {
+    set(SIZES[0], 'full');
+    mockNote.smallest = 'after';
+    // One short line: its box is held at the smallest size and says nothing. A file of 240 px makes it three quarters.
+    mockNote.sizeAnswer = {width: 240, height: 240};
+    await draw(SIZES[0], WHERE[2][1](SIZES[0]));
+    expect(logged().filter(l => /sticker: size/.test(l))).toEqual([expect.stringMatching(/by the sticker file 0\.75, by the box not told/)]);
+  });
+
+  it('is not asked with the tablet held like the note', async () => {
+    for (const size of SIZES) {
+      startWith([]);
+      mockNote.size = size;
+      await draw(size, WHERE[0][1](size));
+      expect(mockNote.calls).not.toContain('getStickerSize');
+    }
+  });
+
+  it('with the tablet held alike, moves the box and keeps its size, as before', async () => {
+    for (const size of SIZES) {
+      startWith([]);
+      mockNote.size = size;
+      await draw(size, WHERE[0][1](size));
+      for (const {to, box} of mockNote.resizes) {
+        expect([to.right - to.left, to.bottom - to.top]).toEqual([box.right - box.left, box.bottom - box.top]);
+      }
+      expect(logged().some(l => /used 0\./.test(l))).toBe(false);
+    }
+  });
+
+  it('asks for the page size when the tablet was turned back after the sticker was written', async () => {
+    for (const size of SIZES) {
+      set(size, 'full');
+      // The window says held the other way, but the sticker goes in 1:1, as on a tablet turned back meanwhile.
+      mockNote.other = false;
+      const spy = jest.spyOn(Dimensions, 'get').mockReturnValue(
+        {width: size.width > size.height ? 1024 : 1365, height: size.width > size.height ? 1365 : 1024, scale: 1.875, fontScale: 1},
+      );
+      const want = change(WHERE[4][1](size));
+      const report = await draw(size, WHERE[4][1](size));
+      spy.mockRestore();
+      expect(report).toMatchObject({undo: 'works'});
+      expect(report.wrongSize).toBeUndefined();
+      expect(logged().some(l => /did not come in at full size, so it is asked for at full size/.test(l))).toBe(true);
+      const [a, b] = (planned([want]) as unknown as [Point, Point][])[0];
+      const is = mockNote.page.filter(e => readTag(e.userData))[0].geometry!.points;
+      [a, b].forEach((p, end) => expect(Math.max(Math.abs(is[end].x - p.x), Math.abs(is[end].y - p.y))).toBeLessThanOrEqual(1));
+      (console.log as jest.Mock).mockClear();
+    }
+  });
+
+  it('asks for no undo, moves no layer and lets no template follow when the resize does not bring the full size back', async () => {
+    const size = SIZES[0];
+    set(size, 'small');
+    // The way out, taken when the file does not tell its size: only there is the sticker made larger on the page.
+    mockNote.sizeAnswer = 'refused';
+    mockNote.keepsSize = true;
+    const report = await draw(size, WHERE[0][1](size));
+    expect(report).toMatchObject({undo: 'works', wrongSize: true});
+    expect(drawUnfinished(report)).toBeNull();
+    expect(noTemplateUnfinished(report)).toBe(LINES_ONLY_DONE_TEXT);
+    expect(templateMayFollow(report)).toBe(false);
+    expect(mockNote.calls).not.toContain('sortLayers');
+    expect(logged().some(l => /read after: lines at 0\.75 of their length$/.test(l))).toBe(true);
+  });
+
+  it('asks a second time before it says so: a list from before the resize says nothing', async () => {
+    const size = SIZES[0];
+    set(size, 'small');
+    let before: unknown[] = [];
+    mockNote.oldLists = [() => before];
+    const push = mockNote.calls.push.bind(mockNote.calls);
+    mockNote.calls.push = (name: string) => {
+      if (name === 'resizeLassoRect') {
+        before = mockNote.page;
+      }
+      return push(name);
+    };
+    const report = await draw(size, WHERE[0][1](size));
+    expect(report.wrongSize).toBeUndefined();
+    expect(drawUnfinished(report)).toBeNull();
+  });
+
+  it('when the box does not tell and the window says alike, lines read back small are believed', async () => {
+    const size = SIZES[0];
+    set(size, 'small');
+    jest.spyOn(Dimensions, 'get').mockReturnValue({width: 1024, height: 1365, scale: 1.875, fontScale: 1});
+    await draw(size, WHERE[2][1](size));
+    expect(logged().some(l => /by the box not told, by the lines read back 0\.75, by the window 1, used 0\.75/.test(l))).toBe(true);
+  });
+
+  it('when the box tells, it counts over the window, and the log says both', async () => {
+    const size = SIZES[0];
+    set(size, 'full');
+    jest.spyOn(Dimensions, 'get').mockReturnValue({width: 1024, height: 1365, scale: 1.875, fontScale: 1});
+    const report = await draw(size, WHERE[0][1](size));
+    expect(report.wrongSize).toBeUndefined();
+    expect(logged().some(l => /by the box 0\.75, by the lines read back 1, by the window 1, used 0\.75/.test(l))).toBe(true);
+  });
+
+  it('a mark of shapes that goes in alone is moved and never made larger', async () => {
+    startWith(ownBox('old', P, OLD_TAG));
+    mockNote.other = true;
+    const m = mainPage(ownBox('old', P, OLD_TAG));
+    await drawPlan(PAGE, [m.remove({x: 400, y: 500})], {...m.opts, kept: {elements: ownBox('old', P, OLD_TAG), shapes: [{corners: [{x: 100, y: 100}, {x: 700, y: 100}, {x: 700, y: 900}, {x: 100, y: 900}], widths: {top: 6, right: 6, bottom: 6, left: 6}}]}});
+    for (const {to, box} of mockNote.resizes) {
+      expect(to.right - to.left).toBe(box.right - box.left);
+    }
+  });
+});
+
+/**
+ * TASK-0219: the two Draws of the Manta's log of 2027-01-01. The panel layer holds this plugin's border lines and its
+ * white lines, the wide ones of the margin reaching past the page. A second Draw splits a panel.
+ */
+describe('a second Draw with "Layer" makes one sticker (TASK-0219)', () => {
+  class OpensFile {
+    response = {size: 1, slice: () => ({}), close: () => {}};
+    onload = () => {};
+    open() {}
+    send() {
+      this.onload();
+    }
+  }
+  const global_ = globalThis as unknown as {XMLHttpRequest?: unknown};
+  let was: unknown;
+  beforeAll(() => {
+    was = global_.XMLHttpRequest;
+    global_.XMLHttpRequest = OpensFile;
+  });
+  afterAll(() => {
+    global_.XMLHttpRequest = was;
+  });
+  const size = {width: 1920, height: 2560};
+  const page = {...PAGE, size};
+  const side = {width: 6, colour: 0, there: true};
+  const rects: Rect[] = [{left: 120, top: 120, right: 936, bottom: 2440}, {left: 984, top: 120, right: 1800, bottom: 2440}];
+  const split: Rect[] = [{...rects[0], bottom: 1256}, {...rects[0], top: 1304}, rects[1]];
+  const cornersOf = (r: Rect) => [{x: r.left, y: r.top}, {x: r.right, y: r.top}, {x: r.right, y: r.bottom}, {x: r.left, y: r.bottom}];
+  const draw = (panels: Rect[]) => {
+    const toDraw: DrawPanels = {...size, panels: panels.map(r => ({kind: 'sides' as const, corners: cornersOf(r), sides: [side, side, side, side]})), lines: [], kept: []};
+    const white = {panels: panels.map(r => ({corners: cornersOf(r), widths: [6, 6, 6, 6]})), userBorders: [], lay: true};
+    return drawPlan(page, [], {layer: PANELS, walls: emptyGrid(size), edgeLayers: [1], white, replace: replacement(toDraw, mockNote.page, [1], false)});
+  };
+  const made = () => mockNote.calls.filter(c => c === 'convertElement2Sticker').length;
+  const PAGE_STEPS = ['lassoElements', 'deleteLassoElements', 'insertSticker', 'resizeLassoRect', 'sortLayers'];
+  const steps = () => mockNote.calls.filter(c => PAGE_STEPS.includes(c));
+  const start = (other: boolean) => {
+    startWith([]);
+    mockNote.size = size;
+    mockNote.other = other;
+    mockNote.cutsPast = true;
+    mockNote.margin = 2;
+  };
+  const shapes = () => tagged().map(e => JSON.stringify([e.geometry!.points, e.geometry!.penColor, e.geometry!.penWidth])).sort();
+
+  it.each([
+    ['held like the note', false],
+    ['held the other way', true],
+  ])('%s: each Draw makes one sticker, and undo takes the second back', async (_name, other) => {
+    start(other);
+    expect(await draw(rects)).toMatchObject({outcome: 'drawn', undo: 'works'});
+    expect(made()).toBe(1);
+    const before = mockNote.page;
+    const first = shapes();
+    mockNote.calls = [];
+    (console.log as jest.Mock).mockClear();
+    const report = await draw(split);
+    expect(report).toMatchObject({outcome: 'drawn', undo: 'works', landing: 'chosen'});
+    expect(report.wrongSize).toBeUndefined();
+    expect(report.misplaced).toBeUndefined();
+    expect(made()).toBe(1);
+    expect(steps().filter(c => c !== 'sortLayers' && c !== 'resizeLassoRect')).toEqual(['lassoElements', 'deleteLassoElements', 'insertSticker']);
+    expect(shapes()).not.toEqual(first);
+    expect(logged().filter(l => l.startsWith('CPTIME draw: the whole layer is taken at once, because '))).toHaveLength(1);
+    expect(logged().filter(l => l.startsWith('CPTIME sticker: larger: not made, because '))).toHaveLength(other ? 1 : 0);
+    // The sticker, then the lasso.
+    undoOnce();
+    undoOnce();
+    expect(mockNote.page).toEqual(before);
+  });
+});
+
+describe('what the size of the sticker file says (TASK-0188)', () => {
+  const upright = {width: 1920, height: 2560};
+  const box = (width: number, height: number) => ({left: 10, top: 20, right: 10 + width, bottom: 20 + height});
+
+  it('is the box over the file, for a sticker put in small and one that was not', () => {
+    expect(fileShare({width: 1930, height: 1932}, box(1447, 1449), {width: 2560, height: 1920})).toBe(0.75);
+    expect(fileShare({width: 1930, height: 2570}, box(1448, 1927), upright)).toBe(0.75);
+    expect(fileShare({width: 1930, height: 2570}, box(1930, 2570), upright)).toBe(1);
+  });
+
+  it('does not tell for a smallest box as large as its file: both may have been held at the smallest size', () => {
+    expect(fileShare({width: 180, height: 180}, box(180, 180), upright)).toBeNull();
+    // A box held at the smallest size before it was shrunk is three quarters of its file, and says so.
+    expect(fileShare({width: 180, height: 180}, box(135, 135), upright)).toBe(0.75);
+    // A file smaller than the smallest box fits neither.
+    expect(fileShare({width: 130, height: 16}, box(180, 180), upright)).toBeNull();
+  });
+
+  it('does not tell for no size, or one that fits neither', () => {
+    expect(fileShare(null, box(100, 100), upright)).toBeNull();
+    expect(fileShare({width: 0, height: 0}, box(100, 100), upright)).toBeNull();
+    expect(fileShare({width: 1930, height: 2570}, box(900, 900), upright)).toBeNull();
+  });
+});
+
 function startWith(els: El[], open = 0): void {
   Object.assign(mockNote, {
     layers: [
@@ -546,15 +1027,38 @@ function startWith(els: El[], open = 0): void {
     device: false,
     selection: new Map(),
     selRead: null,
+    size: SIZE,
+    cuts: true,
+    lassoRects: [],
+    other: false,
+    reads: 'small',
+    smallest: null,
+    keepsSize: false,
+    margin: 8,
+    sizeAnswer: 'file',
+    cutsPast: false,
+    measured: null,
   });
 }
 
 beforeEach(() => {
   jest.spyOn(console, 'log').mockImplementation(() => {});
+  // The window says how the tablet is held: like the page, unless `other`.
+  jest.spyOn(Dimensions, 'get').mockImplementation(() => {
+    const wide = mockNote.size.width > mockNote.size.height !== mockNote.other;
+    return {width: wide ? 1365 : 1024, height: wide ? 1024 : 1365, scale: 1.875, fontScale: 1};
+  });
   jest.spyOn(global, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
     // A time limit on a call is no wait of Draw: it does not run out here.
     if ((ms ?? 0) >= 60_000) {
       mockNote.limit = fn;
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }
+    // The limit on the size of a sticker file (5 s) runs out only when that call is never answered.
+    if (ms === 5000) {
+      if (mockNote.sizeAnswer === 'silent') {
+        Promise.resolve().then(fn);
+      }
       return 0 as unknown as ReturnType<typeof setTimeout>;
     }
     mockNote.calls.push('wait ' + (ms ?? 0));
@@ -1404,63 +1908,6 @@ describe('Layer on top puts every border on the panel layer (TASK-0126)', () => 
   });
 });
 
-describe('with Template the panel layer goes just above the background (TASK-0127)', () => {
-  const layer = (layerId: number, current = false) => ({layerId, name: layerId === 1 ? 'Panels' : 'Layer ' + layerId, isCurrentLayer: current, isVisible: true});
-  const opts = () => ({layer: PANELS, walls: WALLS, edgeLayers: [1], lower: true});
-  /** The layers top first, the background last as getLayers lists it. */
-  const layersTop = (...ids: number[]) => (mockNote.layers = [...ids.map((id, i) => layer(id, i === 0)), {layerId: -1, name: 'Background', isCurrentLayer: false, isVisible: true}]);
-  const order = () => mockNote.layers.map(l => l.layerId).filter(id => id >= 0);
-
-  it.each([
-    ['two layers', [1, 0], [0, 1]],
-    ['four layers', [3, 1, 2, 0], [3, 2, 0, 1]],
-  ])('moves it to the bottom after the lines are saved: %s', async (_n, before, after) => {
-    startWith([], 0);
-    layersTop(...before);
-    const report = await drawPlan(PAGE, [SPLIT], opts());
-    expect(report).toMatchObject({outcome: 'drawn', onBottom: 'lowered'});
-    expect(mockNote.sorted).toEqual([after]);
-    expect(order()).toEqual(after);
-    expect(mockNote.calls.indexOf('sortLayers')).toBeGreaterThan(mockNote.calls.lastIndexOf('saveCurrentNote', mockNote.calls.indexOf('sortLayers')));
-    expect(mockNote.calls.indexOf('sortLayers')).toBeGreaterThan(mockNote.calls.indexOf('insertSticker'));
-    expect(mockNote.calls).not.toContain('reloadFile');
-  });
-
-  it('makes no call when the page has one layer, or it is the lowest already', async () => {
-    for (const before of [[1], [0, 1]]) {
-      startWith([], 0);
-      layersTop(...before);
-      mockNote.layers[0].isCurrentLayer = true;
-      const report = await drawPlan(PAGE, [SPLIT], opts());
-      expect(report.outcome).toBe('drawn');
-      expect(mockNote.sorted).toEqual([]);
-    }
-  });
-
-  it('with nothing planned it moves a layer that holds border lines, and leaves one that holds the drawing', async () => {
-    startWith(ownBox('left', LEFT, writeTag('dddddd', 'b1')), 0);
-    layersTop(1, 0);
-    mockNote.layers[0].isCurrentLayer = false;
-    mockNote.layers[1].isCurrentLayer = true;
-    expect(await drawPlan(PAGE, [], opts())).toMatchObject({outcome: 'drawn', onBottom: 'lowered'});
-    expect(order()).toEqual([0, 1]);
-    startWith([...ownBox('left', LEFT, writeTag('dddddd', 'b1')), stroke('mine', [{x: 250, y: 600}, {x: 300, y: 650}], 1)], 0);
-    layersTop(1, 0);
-    expect((await drawPlan(PAGE, [], opts())).outcome).toBe('nothing');
-    expect(mockNote.sorted).toEqual([]);
-  });
-
-  it('a layer that did not move is said, and nothing is taken back', async () => {
-    startWith([], 0);
-    layersTop(1, 0);
-    mockNote.refuse = ['sortLayers'];
-    const report = await drawPlan(PAGE, [SPLIT], opts());
-    expect(report).toMatchObject({outcome: 'drawn', onBottom: 'failed'});
-    expect(tagged()).toHaveLength(4);
-    expect(afterDrawPlanMessage(report)).toContain("Move it to the bottom in the Supernote's layer list.");
-  });
-});
-
 describe('undo stays when an old line must go from a page with white (TASK-0121)', () => {
   const panelOf = (r: Rect) => ({
     corners: [{x: r.left, y: r.top}, {x: r.right, y: r.top}, {x: r.right, y: r.bottom}, {x: r.left, y: r.bottom}],
@@ -1720,14 +2167,15 @@ describe('Draw checks where its lines ended (TASK-0150)', () => {
   });
 
   // As on the owner's page: everything 32 px right and 34 px down.
-  it.each([{x: 32, y: 34}, {x: 0, y: 5}])('lines off by $x, $y stay, no second move, no template, and the dialog points to undo', async slip => {
+  it.each([{x: 32, y: 34}, {x: 0, y: 5}])('lines off by $x, $y stay, no second move, no template, and no dialog asks for undo', async slip => {
     const {report, log} = await draw(slip);
     expect(mockNote.resizes).toHaveLength(1);
     expect(tagged()).toHaveLength(4);
     expect(mockNote.calls).not.toContain('deleteLassoElements');
     expect(mockNote.calls).not.toContain('deleteElements');
     expect(report).toMatchObject({outcome: 'drawn', undo: 'works', misplaced: true});
-    expect(drawUnfinished(report)).toBe(PANELS_MISPLACED_TEXT);
+    expect(drawUnfinished(report)).toBeNull();
+    expect(noTemplateUnfinished(report)).toBe(LINES_ONLY_DONE_TEXT);
     expect(templateMayFollow(report)).toBe(false);
     // Read twice before anything is said.
     expect(log).toHaveLength(2);
@@ -1990,3 +2438,348 @@ describe('TASK-0182 the pieces of a moved border lie where they were planned', (
     }
   });
 });
+
+/**
+ * TASK-0185: on upright pages the calls and the numbers of a Draw with "Layer" are pinned. The Draw is the app's, with
+ * the lines of `replacement` (TASK-0198): two panels on a layer that holds an older line of this plugin. drawCalls.json was
+ * written by this recorder on 2027-01-01.
+ */
+describe('on an upright page a Draw with "Layer" sends what is pinned', () => {
+  const PAGES = [
+    {width: 1920, height: 2560},
+    {width: 1404, height: 1872},
+  ];
+  const tall = (size: {width: number; height: number}): LineChange => ({
+    kind: 'split',
+    points: [{x: 700, y: 900}],
+    lines: [black({x: 600, y: 97}, {x: 600, y: 1600}), black({x: 648, y: 97}, {x: 648, y: 1600}), black({x: 100, y: 97}, {x: size.width - 100, y: 97}), white({x: 610, y: 100}, {x: 638, y: 100})],
+  });
+  const record = () => ({
+    calls: mockNote.calls,
+    lassoed: mockNote.lassoRects,
+    resized: mockNote.resizes.map(r => r.to),
+    sticker: mockNote.sticker.map(e => mockPoints(e)),
+    page: mockNote.page.filter(e => readTag(e.userData)).map(e => mockPoints(e)),
+  });
+  const cases: [string, (size: {width: number; height: number}) => void][] = [
+    ['read back', () => {}],
+    ['not read back', () => {
+      const push = mockNote.calls.push.bind(mockNote.calls);
+      mockNote.calls.push = (name: string) => {
+        if (name === 'getLassoRect') {
+          mockNote.refuse = ['getLassoElements'];
+        }
+        return push(name);
+      };
+    }],
+  ];
+  const all = PAGES.flatMap(size => cases.map(([name, prepare]) => ({name: size.width + ' x ' + size.height + ', ' + name, size, prepare})));
+  it.each(all)('$name', async ({name, size, prepare}) => {
+    startWith(ownBox('old', {left: 300, top: 1700, right: 400, bottom: 1800}, OLD_TAG));
+    mockNote.size = size;
+    prepare(size);
+    const page = {...PAGE, size};
+    const side = {width: 6, colour: 0, there: true};
+    const box = (left: number, right: number) => ({
+      kind: 'sides' as const,
+      corners: [{x: left, y: 97}, {x: right, y: 97}, {x: right, y: 1600}, {x: left, y: 1600}],
+      sides: [side, side, side, side],
+    });
+    const panels: DrawPanels = {width: size.width, height: size.height, panels: [box(100, 600), box(648, size.width - 100)], lines: [], kept: []};
+    const opts = {layer: PANELS, walls: emptyGrid(size), edgeLayers: [1], replace: replacement(panels, mockNote.page, [1], false)};
+    await drawPlan(page, [tall(size)], opts);
+    expect(JSON.parse(JSON.stringify(record()))).toEqual((drawCalls as Record<string, unknown>)[name]);
+  });
+});
+
+/**
+ * TASK-0185: a landscape page. The stand-in's sticker box stops at the short side, as on a Manta of 2560 x 1920; what a
+ * Supernote of 1872 x 1404 does was never seen.
+ */
+describe('a Draw with "Layer" on a landscape page puts every line in its place', () => {
+  const SIZES = [
+    {width: 2560, height: 1920},
+    {width: 1872, height: 1404},
+  ];
+  /** Lines from `from` to `to` across, in the page's own width. */
+  const lines = (from: number, to: number): LineChange => ({
+    kind: 'split',
+    points: [{x: from + 10, y: 500}],
+    lines: [black({x: from, y: 97}, {x: to, y: 97}), black({x: from, y: 1300}, {x: to, y: 1300}), black({x: from, y: 97}, {x: from, y: 1300}), black({x: to, y: 97}, {x: to, y: 1300})],
+  });
+  const WHERE: [string, (size: {width: number; height: number}) => LineChange][] = [
+    ['over the whole page', size => lines(100, size.width - 100)],
+    ['only right of the short side', size => lines(size.height + 40, size.width - 60)],
+    ['across the short side', size => lines(size.height - 300, size.height + 300)],
+    ['only in the left part', () => lines(100, 700)],
+  ];
+  const unreadable = () => {
+    const push = mockNote.calls.push.bind(mockNote.calls);
+    mockNote.calls.push = (name: string) => {
+      if (name === 'getLassoRect') {
+        mockNote.refuse = ['getLassoElements'];
+      }
+      return push(name);
+    };
+  };
+  const draw = async (size: {width: number; height: number}, change: LineChange) => drawPlan({...PAGE, size}, [change], {layer: PANELS, walls: emptyGrid(size), edgeLayers: [1]});
+  const within1 = (change: LineChange) => {
+    const is = landed(idOf()) as unknown as [Point, Point][];
+    const want = planned([change]) as unknown as [Point, Point][];
+    expect(is).toHaveLength(want.length);
+    is.forEach((line, i) =>
+      [0, 1].forEach(end => {
+        expect(Math.abs(line[end].x - want[i][end].x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(line[end].y - want[i][end].y)).toBeLessThanOrEqual(1);
+      }),
+    );
+  };
+  const all = SIZES.flatMap(size => WHERE.flatMap(([where, change]) => ['read back', 'not read back'].flatMap(read => [true, false].map(cuts => ({size, where, change, read, cuts, wide: size.width + ' x ' + size.height, box: cuts ? 'cut' : 'whole'})))));
+
+  it.each(all)('$wide, lines $where, $read, box $box', async ({size, change, read, cuts}) => {
+    startWith([]);
+    mockNote.size = size;
+    mockNote.cuts = cuts;
+    if (read === 'not read back') {
+      unreadable();
+    }
+    const report = await draw(size, change(size));
+    expect(report.undo).toBe('works');
+    within1(change(size));
+    for (const {to, box} of mockNote.resizes) {
+      expect([to.right - to.left, to.bottom - to.top]).toEqual([box.right - box.left, box.bottom - box.top]);
+    }
+  });
+
+  it('with a box cut at the short side, lines over all of 2560 px that cannot be read back still land in place', async () => {
+    startWith([]);
+    mockNote.size = SIZES[0];
+    unreadable();
+    await draw(SIZES[0], lines(1, 2559));
+    // With the box placed by its middle, as 1.0.0 does, they lie some 320 px too far right.
+    within1(lines(1, 2559));
+  });
+
+  it('with no selection box at all, changes nothing that it cannot place and says that lines may be missing', async () => {
+    startWith([]);
+    mockNote.size = SIZES[0];
+    mockNote.dropStickers = 2;
+    const report = await draw(SIZES[0], lines(2000, 2500));
+    expect(report.undo).toBe('lost');
+    expect(mockNote.calls).not.toContain('resizeLassoRect');
+    expect(mockNote.page).toEqual([USER]);
+  });
+
+  it('writes the sticker at the left edge and says so in the device log, with the page size and the box', async () => {
+    startWith([]);
+    mockNote.size = SIZES[0];
+    await draw(SIZES[0], lines(2000, 2500));
+    expect(Math.min(...mockNote.sticker.flatMap(e => mockPoints(e).map(p => p.x)))).toBe(0);
+    expect(logged().some(l => /^CPTIME sticker: landscape page 2560x1920, written 2000 px further left, box \{/.test(l))).toBe(true);
+  });
+
+  it('takes the old lines of a layer away and lays it again with every line in its place', async () => {
+    const size = SIZES[0];
+    startWith([]);
+    mockNote.size = size;
+    const old = lines(1600, 2400);
+    await draw(size, old);
+    const id = idOf();
+    // As a plan has them: the tag and the ends as the page reads them.
+    const gone = mockNote.page.filter(e => readTag(e.userData)?.part === 'b1').map((e, ref) => ({kind: 'page' as const, ref, tag: e.userData, a: e.geometry!.points[0], b: e.geometry!.points[1], widthPx: 6, units: 576}));
+    expect(readTag(gone[0].tag)?.id).toBe(id);
+    const before = landed(id).length;
+    const added = black({x: 2000, y: 300}, {x: 2400, y: 300});
+    mockNote.resizes = [];
+    unreadable();
+    const report = await drawPlan({...PAGE, size}, [{kind: 'split', points: [{x: 2100, y: 400}], lines: [added], removes: gone} as LineChange], {layer: PANELS, walls: emptyGrid(size), edgeLayers: [1]});
+    expect(report).toMatchObject({undo: 'works', oldRemoved: 1});
+    const is = mockNote.page.filter(e => readTag(e.userData)).map(e => e.geometry!.points);
+    expect(is).toHaveLength(before);
+    for (const line of [...old.lines.slice(1), added]) {
+      expect(is.some(p => Math.abs(p[0].x - line.a.x) <= 1 && Math.abs(p[0].y - line.a.y) <= 1 && Math.abs(p[1].x - line.b.x) <= 1)).toBe(true);
+    }
+  });
+});
+
+describe('"Layer" lays every line of the panels anew (TASK-0198)', () => {
+  const side = {width: 6, colour: 0, there: true};
+  const panels: DrawPanels = {
+    width: SIZE.width,
+    height: SIZE.height,
+    panels: [{kind: 'sides', corners: [{x: P.left, y: P.top}, {x: P.right, y: P.top}, {x: P.right, y: P.bottom}, {x: P.left, y: P.bottom}], sides: [side, side, side, side]}],
+    lines: [],
+    kept: [],
+  };
+  /** A line of an earlier Draw, off the place of the panel's left side. */
+  const stale: El = {numInPage: 7, layerNum: 1, userData: 'cp1|aaaaaa|b1', type: 700, geometry: {type: 'straightLine', points: [{x: 130, y: 100}, {x: 130, y: 900}], penColor: 0, penWidth: 600}};
+  const onLayer = () => tagged().map(e => [...e.geometry!.points, e.geometry!.penColor]);
+  const wanted = () => panelLines(panels).map(l => [l.a, l.b, l.penColor]);
+  const draw = () => drawPlan(PAGE, [], {layer: PANELS, walls: WALLS, edgeLayers: [1], replace: replacement(panels, mockNote.page, [1], false)});
+
+  it('takes the old line away with the lasso and lays one line for each side, and two undos bring the page back', async () => {
+    startWith([stale]);
+    const before = mockNote.page;
+    const report = await draw();
+    expect(report).toMatchObject({outcome: 'drawn', undo: 'works', blackLines: 4, whiteMarks: 0, oldLines: 1});
+    expect(onLayer()).toEqual(wanted());
+    expect(mockNote.page).toContainEqual(USER);
+    expect(mockNote.calls.filter(c => fileCalls.includes(c))).toEqual([]);
+    undoOnce();
+    undoOnce();
+    expect(mockNote.page).toEqual(before);
+  });
+
+  it('lays the same lines again and again with nothing left of the Draw before, and nothing when they are right', async () => {
+    startWith([]);
+    await draw();
+    mockNote.calls.length = 0;
+    const report = await draw();
+    expect(report.outcome).toBe('nothing');
+    expect(mockNote.calls.filter(c => c === 'insertSticker' || c === 'lassoElements')).toEqual([]);
+    expect(onLayer()).toEqual(wanted());
+  });
+});
+
+describe('the band says before Draw what the lasso will hold (TASK-0198)', () => {
+  const side = {width: 6, colour: 0, there: true};
+  const box = (left: number, right: number) => ({
+    kind: 'sides' as const,
+    corners: [{x: left, y: 103}, {x: right, y: 103}, {x: right, y: 897}, {x: left, y: 897}],
+    sides: [side, side, side, side],
+  });
+  /** Two panels with the border between them at x, as it is moved. */
+  const two = (x: number): DrawPanels => ({width: SIZE.width, height: SIZE.height, panels: [box(103, x - 24), box(x + 24, 697)], lines: [], kept: []});
+  const inside = [{x: 150, y: 400}, {x: 200, y: 450}];
+
+  it.each<[string, () => El | null, boolean]>([
+    ['a stroke of the user\'s inside a panel', () => stroke('mine', inside, 1), true],
+    ['a stroke that only reaches into the lasso', () => stroke('mine', [{x: 40, y: 500}, {x: 150, y: 500}], 1), true],
+    ['a straight line of the user\'s inside a panel', () => ruled('mine', inside[0], inside[1], 1), true],
+    ['a stroke outside the lasso', () => stroke('mine', [{x: 30, y: 950}, {x: 60, y: 980}], 1), false],
+    ['a stroke inside a panel on another layer', () => stroke('mine', inside, 0), false],
+    ['nothing but this plugin\'s lines', () => null, false],
+  ])('%s: the warning and the Draw agree', async (_what, mine, warns) => {
+    startWith([]);
+    const draw = (panels: DrawPanels) => {
+      const replace = replacement(panels, mockNote.page, [1], mockNote.page.some(e => e.layerNum === 1 && !readTag(e.userData)));
+      return {replace, run: () => drawPlan(PAGE, [], {layer: PANELS, walls: WALLS, edgeLayers: [1], replace})};
+    };
+    await draw(two(376)).run();
+    const added = mine();
+    mockNote.page = added ? [...mockNote.page, added] : mockNote.page;
+    const {replace, run} = draw(two(476));
+    // The stroke as the Supernote gives it: its points apart, behind an accessor.
+    const items = mockNote.page.map(e => (e.pts ? {...e, stroke: {penColor: 0, points: {size: async () => e.pts!.length, getRange: async () => e.pts!}}} : e));
+    const foreseen = foreseenNoUndo({
+      items,
+      page: SIZE,
+      clears: 0,
+      removed: new Set(replace.old.map(l => l.tag)),
+      target: {layerId: 1, exists: true},
+      adds: replace.lines.length > 0,
+      newLayerByFile: false,
+      strokes: await readStrokePlaces(items, new Set([1])),
+    });
+    expect(foreseen).toBe(warns ? 'strokes' : null);
+    expect(await run()).toMatchObject({outcome: 'drawn', undo: warns ? 'strokes' : 'works'});
+  });
+
+  /** A page with two panels and one stroke of the user's inside, whose points cannot be read. */
+  it.each<[string, Rect | null, number, boolean]>([
+    ['its box inside a panel', {left: 150, top: 400, right: 200, bottom: 450}, 1, true],
+    ['its box round the whole lasso', {left: 10, top: 10, right: 990, bottom: 1190}, 1, true],
+    ['its box outside the lasso', {left: 20, top: 930, right: 60, bottom: 980}, 1, false],
+    ['its box, given larger while the tablet is held the other way', {left: 40, top: 1240, right: 80, bottom: 1306}, 4 / 3, false],
+    ['no box either', null, 1, true],
+  ])('a stroke whose points cannot be read, %s', async (_what, box, held, warns) => {
+    startWith([]);
+    const panels = two(376);
+    await drawPlan(PAGE, [], {layer: PANELS, walls: WALLS, edgeLayers: [1], replace: replacement(panels, mockNote.page, [1], false)});
+    const replace = replacement(two(476), mockNote.page, [1], true);
+    const points = {size: async () => Promise.reject(new Error('no points')), getRange: async () => []};
+    const recognizeResult = box && {up_left_point_x: box.left, up_left_point_y: box.top, down_right_point_x: box.right, down_right_point_y: box.bottom};
+    const items = [...mockNote.page, {type: 0, layerNum: 1, userData: '', stroke: {penColor: 0, points}, recognizeResult}];
+    const strokes = await readStrokePlaces(items, new Set([1]), held);
+    const input = {items, page: SIZE, clears: 0, removed: new Set(replace.old.map(l => l.tag)), target: {layerId: 1, exists: true}, adds: true, newLayerByFile: false, strokes};
+    expect(foreseenNoUndo(input)).toBe(warns ? 'strokes' : null);
+  });
+
+  it('warns of an old line round which no rectangle can be made, as Draw then cannot keep undo', async () => {
+    // A border that leans 8 px over its length: every side of the rectangle is pulled in past the other.
+    const lean = {userData: writeTag('dddddd', 'b1'), layerNum: 1, type: 700, geometry: {type: 'straightLine', points: [{x: 400, y: 100}, {x: 408, y: 900}], penColor: 0, penWidth: 576}};
+    const mine = {userData: '', layerNum: 1, type: 700, geometry: {type: 'straightLine', points: [{x: 30, y: 950}, {x: 60, y: 980}], penColor: 0, penWidth: 576}};
+    const input = {items: [lean, mine], page: SIZE, clears: 0, removed: new Set([lean.userData]), target: {layerId: 1, exists: true}, adds: false, newLayerByFile: false};
+    expect(foreseenNoUndo(input)).toBe('no-lasso');
+    expect(foreseenNoUndo({...input, items: [lean]})).toBeNull();
+    expect(noUndoWarning('no-lasso')).toBe('Undo cannot take this Draw back: the old lines cannot be selected.');
+  });
+
+  it('says it in the band\'s words', () => {
+    expect(noUndoWarning('strokes')).toBe('Undo cannot take this Draw back: drawing lies between the old lines.');
+  });
+});
+
+describe.each([
+  ['a landscape page', {width: 2560, height: 1920}, false],
+  ['a smaller landscape page', {width: 1872, height: 1404}, false],
+  ['a landscape page with the tablet held the other way', {width: 2560, height: 1920}, true],
+  ['an upright page with the tablet held the other way', {width: 1920, height: 2560}, true],
+])('"Layer" lays every line anew on %s (TASK-0198, TASK-0200)', (_name, size, other) => {
+  // The sticker file is opened to read where its points begin, when the tablet is held the other way.
+  class OpensFile {
+    response = {size: 1, slice: () => ({}), close: () => {}};
+    onload = () => {};
+    open() {}
+    send() {
+      this.onload();
+    }
+  }
+  const global_ = globalThis as unknown as {XMLHttpRequest?: unknown};
+  let was: unknown;
+  beforeAll(() => {
+    was = global_.XMLHttpRequest;
+    global_.XMLHttpRequest = OpensFile;
+  });
+  afterAll(() => {
+    global_.XMLHttpRequest = was;
+  });
+  const side = {width: 6, colour: 0, there: true};
+  const box = (right: number): DrawPanels => ({
+    width: size.width,
+    height: size.height,
+    panels: [{kind: 'sides', corners: [{x: 103, y: 103}, {x: right, y: 103}, {x: right, y: size.height - 103}, {x: 103, y: size.height - 103}], sides: [side, side, side, side]}],
+    lines: [],
+    kept: [],
+  });
+  const draw = (panels: DrawPanels) => drawPlan({...PAGE, size}, [], {layer: PANELS, walls: emptyGrid(size), edgeLayers: [1], replace: replacement(panels, mockNote.page, [1], false)});
+  // Held like the note, within 1 px; held the other way the stand-in rounds the points and the box when it shrinks.
+  const limit = other ? 2.34 : 1;
+  const inPlace = (panels: DrawPanels) => {
+    const is = mockNote.page.filter(e => readTag(e.userData)).map(e => e.geometry!.points);
+    const want = panelLines(panels);
+    expect(is).toHaveLength(want.length);
+    want.forEach((line, i) =>
+      [line.a, line.b].forEach((q, end) => {
+        expect(Math.abs(is[i][end].x - q.x)).toBeLessThanOrEqual(limit);
+        expect(Math.abs(is[i][end].y - q.y)).toBeLessThanOrEqual(limit);
+      }),
+    );
+  };
+
+  it('puts each line in its place, and the lines of the next Draw in place of them', async () => {
+    startWith([]);
+    mockNote.size = size;
+    mockNote.other = other;
+    mockNote.margin = 2;
+    const first = await draw(box(size.width - 103));
+    expect(first).toMatchObject({outcome: 'drawn', undo: 'works'});
+    inPlace(box(size.width - 103));
+    const second = await draw(box(size.width - 303));
+    expect(second).toMatchObject({outcome: 'drawn', undo: 'works'});
+    expect(second.wrongSize).toBeUndefined();
+    inPlace(box(size.width - 303));
+    expect(mockNote.page).toContainEqual(USER);
+  });
+});
+

@@ -8,7 +8,8 @@
 import React from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
 import {BLACK, BOX_SIZE, LINE, MARGIN, SENTENCE_SIZE, StatusBand, TEXT_SIZE, TickBox, WHITE} from './Look';
-import {ListWindow, SettingRow, TitleBar} from './PanelPicker';
+import {ListWindow} from './ListWindow';
+import {SettingRow, TitleBar} from './PanelPicker';
 import {
   NOTHING_TO_CLEAR_MESSAGE,
   clearLayers,
@@ -36,10 +37,10 @@ import {
   type AcrossChoice,
   type Layer,
 } from './plan';
-import type {RequestBody} from './requests';
+import type {OutlineBody} from './outlineChange';
 
 /** The clear as the page hands it over: the ticked layers, Across the border, and the items to remove in each panel. */
-export type ClearRequest = Extract<RequestBody, {kind: 'clear'}>;
+export type ClearRequest = Extract<OutlineBody, {kind: 'clear'}>;
 
 /**
  * What the page holds in one selected panel: the items that may be removed, the counts of what is always kept, and the

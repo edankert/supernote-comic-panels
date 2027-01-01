@@ -4,10 +4,11 @@
  * @format
  */
 import React from 'react';
-import {Dimensions, Pressable, Text, TextInput} from 'react-native';
+import {Dimensions, Pressable, Text} from 'react-native';
 import TestRenderer, {act} from 'react-test-renderer';
 import {untilDue, watchTimers} from '../testing/untilDue';
 import type {ReadElement} from '../src/panels';
+import {fieldValue} from '../testing/fields';
 
 let mockPress: ((e: {id: number}) => void) | null = null;
 jest.mock('sn-plugin-lib', () => ({
@@ -77,10 +78,10 @@ const press = async (label: string) => {
   await settle();
 };
 const chosen = (label: string) => button(label).props.accessibilityState?.selected === true;
-const gap = (name: string) => tree.root.findAllByType(TextInput).find(i => i.props.accessibilityLabel === name)!.props.value;
+const gap = (name: string) => fieldValue(tree.root, name);
 const margins = () => tree.root.findAllByType(Text).map(t => [t.props.children].flat().join('')).find(t => /^Margins/.test(t) && t.includes('px'))!;
 const width = () => tree.root.findAll(n => n.props.name === ROW_NAMES.width && n.props.choices !== undefined)[0].props.value;
-const shown = () => [margins().split('.')[0], gap('Horizontal gap'), gap('Vertical gap'), width()];
+const shown = () => [margins().split('.')[0], gap('Vertical gap'), gap('Horizontal gap'), width()];
 
 const LAST_VALUES = {drawAs: 'template' as const, width: BORDER_WIDTHS[0], colour: BORDER_COLOURS[0], gaps: {sideBySide: 50, stacked: 50}, margins: {top: 50, right: 50, bottom: 50, left: 50}, snap: true};
 const LAST = settingsText(LAST_VALUES);

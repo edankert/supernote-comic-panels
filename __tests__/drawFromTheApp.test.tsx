@@ -185,15 +185,8 @@ const layPicture = () => {
     act(() => area.props.onLayout({nativeEvent: {layout: {width: 960, height: 1280}}}));
   }
 };
-/** The ticked layers, read from the Panel layers row of Page set-up (the working page shows only the margins there). */
-const panelLayers = async () => {
-  await press('Page set-up');
-  const shown = tree.root.findAll(n => n.props.testID === 'panel-layers-value' && typeof n.type === 'string')[0].props.children as string;
-  await press('Back');
-  // The picture is made again on the way back, so it is laid out again.
-  layPicture();
-  return shown;
-};
+/** The ticked layer, as the row "Panel layers" of the working page names it. */
+const panelLayers = async () => [button('Panel layers').findAllByType(Text)[2].props.children].flat().join('');
 const open = async () => {
   act(() => {
     tree = TestRenderer.create(<App />);

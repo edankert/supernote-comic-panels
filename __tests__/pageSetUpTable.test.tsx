@@ -8,6 +8,7 @@ import {Dimensions} from 'react-native';
 import TestRenderer, {act} from 'react-test-renderer';
 import {untilDue, watchTimers} from '../testing/untilDue';
 import type {ReadElement} from '../src/panels';
+import {fieldValue, openField} from '../testing/fields';
 
 let mockPress: ((e: {id: number}) => void) | null = null;
 jest.mock('sn-plugin-lib', () => ({
@@ -73,11 +74,10 @@ const press = async (label: string) => {
   act(() => found.props.onPress());
   await settle();
 };
-const field = (name: string) => all(p => p.accessibilityLabel === name && !!p.onChangeText)[0];
 const type = async (name: string, text: string) => {
-  act(() => field(name).props.onFocus());
-  act(() => field(name).props.onChangeText(text));
-  act(() => field(name).props.onSubmitEditing());
+  const box = openField(tree.root, name);
+  act(() => box.props.onChangeText(text));
+  act(() => box.props.onSubmitEditing());
   await settle();
 };
 const textsIn = (n: TestRenderer.ReactTestInstance) => n.findAll(t => (t.type as unknown) === 'Text').map(t => [t.props.children].flat().join('')).join(' ');
@@ -87,11 +87,11 @@ const selected = (label: string) => button(label).props.accessibilityState?.sele
 const newWidth = () => all(p => p.name === ROW_NAMES.width + ', new pages' && p.choices !== undefined)[0].props.value;
 const SIDES = ['Top', 'Left', 'Bottom', 'Right'];
 /** The left column: margins, gaps, width, colour, Layer or Template. */
-const thisPage = () => [...SIDES.map(s => field(s + ' margin').props.value), cell('this-gap-sideBySide'), cell('this-gap-stacked'), cell('this-width'), cell('this-colour'), cell('this-drawAs')];
+const thisPage = () => [...SIDES.map(s => fieldValue(tree.root, s + ' margin')), cell('this-gap-sideBySide'), cell('this-gap-stacked'), cell('this-width'), cell('this-colour'), cell('this-drawAs')];
 const newPages = () => [
-  ...SIDES.map(s => field(s + ' margin, new pages').props.value),
-  field('Horizontal gap, new pages').props.value,
-  field('Vertical gap, new pages').props.value,
+  ...SIDES.map(s => fieldValue(tree.root, s + ' margin, new pages')),
+  fieldValue(tree.root, 'Vertical gap, new pages'),
+  fieldValue(tree.root, 'Horizontal gap, new pages'),
   newWidth(),
   BORDER_COLOURS.find(c => selected(c.label + ', new pages'))!.label,
   selected('Layer, new pages') ? 'Layer' : 'Template',
@@ -147,8 +147,8 @@ const start = async (elements: ReadElement[]) => {
   for (const s of SIDES) {
     await type(s + ' margin, new pages', '50');
   }
-  await type('Horizontal gap, new pages', '50');
   await type('Vertical gap, new pages', '50');
+  await type('Horizontal gap, new pages', '50');
   act(() => all(p => p.name === ROW_NAMES.width + ', new pages' && p.choices !== undefined)[0].props.onChange(BORDER_WIDTHS[0].size));
   await press(BORDER_COLOURS[0].label + ', new pages');
   await press('Template, new pages');
@@ -180,7 +180,7 @@ it('a change at the right leaves a page with a plan as it is', async () => {
   await press('Page set-up');
   const left = thisPage();
   await type('Top margin, new pages', '200');
-  await type('Horizontal gap, new pages', '22');
+  await type('Vertical gap, new pages', '22');
   await press(BORDER_COLOURS[2].label + ', new pages');
   await press('Layer, new pages');
   expect(thisPage()).toEqual(left);
@@ -199,7 +199,7 @@ it('a margin typed at the left stays at the left (TASK-0166)', async () => {
 it('a gap and a colour set on the working page do not show at the right (TASK-0166)', async () => {
   await start(FOUR);
   await press('Back');
-  await type('Vertical gap', '44');
+  await type('Horizontal gap', '44');
   await press(BORDER_COLOURS[2].label);
   await press('Page set-up');
   expect(newPages()).toEqual([...fifty, '50 px', '50 px', BORDER_WIDTHS[0].size, BORDER_COLOURS[0].label, 'Template']);
@@ -220,7 +220,7 @@ it('"Use for new pages" copies the left column, goes grey, and the next empty pa
 
 it('a value the page cannot show is copied as it is shown, and is named', async () => {
   await start(ONE);
-  await type('Horizontal gap, new pages', '22');
+  await type('Vertical gap, new pages', '22');
   // A change for new pages leaves this page as it is, and the button copies the whole column over it (TASK-0166).
   expect(thisPage()[4]).toBe('50 px');
   await press('Use for new pages');
@@ -231,7 +231,7 @@ it('a value the page cannot show is copied as it is shown, and is named', async 
 it('on an empty page a change at the right changes both columns and plans nothing', async () => {
   await start([]);
   await type('Left margin, new pages', '70');
-  await type('Vertical gap, new pages', '33');
+  await type('Horizontal gap, new pages', '33');
   act(() => all(p => p.name === ROW_NAMES.width + ', new pages' && p.choices !== undefined)[0].props.onChange(0.7));
   await settle();
   await press('Layer, new pages');
@@ -248,7 +248,7 @@ it('a value set at the right before an empty page is measured is the value of th
   mockNote.held = new Promise<void>(r => (release = r));
   await open();
   await press('Page set-up');
-  await type('Horizontal gap, new pages', '22');
+  await type('Vertical gap, new pages', '22');
   release();
   await settle();
   expect([thisPage()[4], newPages()[4]]).toEqual(['22 px', '22 px']);
@@ -300,7 +300,7 @@ it('after a restart the right column is what was last set there', async () => {
   await wait();
   Renderer.act(() => button('Page set-up').props.onPress());
   await wait();
-  expect([field('Bottom margin').props.value, field('Bottom margin, new pages').props.value]).toEqual(['90 px', '90 px']);
+  expect([fieldValue(tree.root, 'Bottom margin'), fieldValue(tree.root, 'Bottom margin, new pages')]).toEqual(['90 px', '90 px']);
   Renderer.act(() => tree.unmount());
   tree = {unmount: () => {}} as TestRenderer.ReactTestRenderer;
 });

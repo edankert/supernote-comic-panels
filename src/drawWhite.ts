@@ -8,8 +8,27 @@ import {coversPixel} from './edits';
 import type {InkPixels} from './inkPixels';
 import {BACKGROUND_LAYER_ID} from './panels';
 import {PEN_UNITS_PER_PX} from './pixels';
+import type {StrokePlace} from './stroke-places';
 import {WHITE_PEN, isGapLine, isGapPart, isWhiteMarkPart, isOwnMark, isShapeMark, lassoKeepOut, oldLinesLasso, readTag, type KeepOutElement, type UndoWay} from './plan';
 import {drawnWidth, planGaps, type GapBorder, type GapLine, type GapPanel} from './whiteGaps';
+
+/** True when the segment from a to b has a point in the rectangle. */
+function crosses(a: Point, b: Point, r: {left: number; top: number; right: number; bottom: number}): boolean {
+  let from = 0;
+  let to = 1;
+  const clip = (p: number, q: number): boolean => {
+    if (p === 0) {
+      return q >= 0;
+    }
+    const t = q / p;
+    from = p < 0 ? Math.max(from, t) : from;
+    to = p < 0 ? to : Math.min(to, t);
+    return from <= to;
+  };
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  return clip(-dx, a.x - r.left) && clip(dx, r.right - a.x) && clip(-dy, a.y - r.top) && clip(dy, r.bottom - a.y);
+}
 
 /** What the white is worked out from, besides the page's items. */
 export type WhiteRequest = {
@@ -23,11 +42,6 @@ export type WhiteRequest = {
   /** The template's ink pixel by pixel, to lay those lines where the old borders lie. */
   ink?: InkPixels | null;
 };
-
-/** True when no other layer of the page lies under this one. `getLayers` lists the top layer first (TASK-0127). */
-export function isAtBottom(layers: readonly {layerId: number}[], layerId: number): boolean {
-  return layers.filter(l => l.layerId >= 0).pop()?.layerId === layerId;
-}
 
 /** An item as `getElements` lists it, as far as this file reads it. */
 export type PageItem = {
@@ -85,8 +99,8 @@ export function goesOnTop(items: PageItem[], layerId: number | null): boolean {
   return layerId === null || isOwnLayer(items, layerId);
 }
 
-export const LAYER_ON_TOP_SENTENCE = 'Draw puts the panels here and moves this layer to the top.';
-export const LAYER_STAYS_SENTENCE = 'This layer stays where it is, because your drawing is on it.';
+export const LAYER_ON_TOP_SENTENCE = 'Goes to the top.';
+export const LAYER_STAYS_SENTENCE = 'Stays in place: your drawing is on it.';
 
 /** What the row "Draw on layer" says while "Layer" is chosen. */
 export function layerPlaceSentence(items: PageItem[], layerId: number | null): string {
@@ -252,8 +266,18 @@ function pixelsOf(l: GapBorder, spare: number): {x: number; y: number; t: number
  */
 export function whiteKeeper(panels: GapPanel[], black: GapBorder[]): (white: GapBorder) => boolean {
   const covered = coveredBy(black);
-  return white =>
-    panels.length > 0 && !pixelsOf({...white, widthPx: Math.max(1, white.widthPx - 2)}, 0).some(p => insidePanel(panels, {x: p.x + 0.5, y: p.y + 0.5}) && !covered(p.x, p.y));
+  const boxes = panels.map(({corners}) => ({left: Math.min(...corners.map(c => c.x)), right: Math.max(...corners.map(c => c.x)), top: Math.min(...corners.map(c => c.y)), bottom: Math.max(...corners.map(c => c.y))}));
+  return white => {
+    if (panels.length === 0) {
+      return false;
+    }
+    // Only a panel whose box comes near the mark can hold one of its pixels.
+    const reach = white.widthPx + 2;
+    const [left, right] = [Math.min(white.a.x, white.b.x) - reach, Math.max(white.a.x, white.b.x) + reach];
+    const [top, bottom] = [Math.min(white.a.y, white.b.y) - reach, Math.max(white.a.y, white.b.y) + reach];
+    const near = panels.filter((_p, i) => boxes[i].left <= right && boxes[i].right >= left && boxes[i].top <= bottom && boxes[i].bottom >= top);
+    return !pixelsOf({...white, widthPx: Math.max(1, white.widthPx - 2)}, 0).some(p => insidePanel(near, {x: p.x + 0.5, y: p.y + 0.5}) && !covered(p.x, p.y));
+  };
 }
 
 /** This plugin's white marks over old borders that are on the page, on any layer; those in `removed` left out. */
@@ -383,8 +407,12 @@ export function sightOf(input: {
 
 /**
  * Why one undo will not take the next Draw back, as far as the page tells it beforehand (TASK-0132), else null. The rules
- * are those of `drawPlan`: a Clear, old lines on another layer or on several, a layer made by way of the file, and old lines
- * that no lasso holds without a neighbour.
+ * are those of `drawPlan`: a Clear, old lines on another layer or on several, a layer made by way of the file, old lines
+ * that no lasso holds without a neighbour, and a lasso that would hold something else too (TASK-0198). A lasso takes
+ * whatever lies even partly in its rectangle: here lines and the user's strokes (`strokes`, from `readStrokePlaces`; one
+ * whose place is not known counts as lying in it). Old lines round which no rectangle can be made, such as one short line
+ * or one that leans a few pixels, are taken away without undo when the layer holds drawing too.
+ * Pictures, text boxes and circles are not looked at.
  */
 export function foreseenNoUndo(input: {
   items: PageItem[];
@@ -397,8 +425,10 @@ export function foreseenNoUndo(input: {
   /** True when new lines go on the chosen layer. */
   adds: boolean;
   newLayerByFile: boolean;
+  /** Where the dark strokes lie, by their place in `items`. */
+  strokes?: ReadonlyMap<number, StrokePlace> | null;
 }): UndoWay | null {
-  const {items, page, clears, removed, target, adds, newLayerByFile} = input;
+  const {items, page, clears, removed, target, adds, newLayerByFile, strokes} = input;
   if (clears > 0) {
     return 'clears';
   }
@@ -422,7 +452,33 @@ export function foreseenNoUndo(input: {
   if (old.length === 0 || typeof chosen !== 'number' || isOwnLayer(items, chosen)) {
     return null;
   }
-  return oldLinesLasso(old, page) && !oldLinesLasso(old, page, lassoKeepOut(items as KeepOutElement[], new Set(at), chosen)) ? 'neighbours' : null;
+  if (!oldLinesLasso(old, page)) {
+    return 'no-lasso';
+  }
+  const gone = new Set(at);
+  const rect = oldLinesLasso(old, page, lassoKeepOut(items as KeepOutElement[], gone, chosen));
+  if (!rect) {
+    return 'neighbours';
+  }
+  const held = items.some((el, i) => {
+    if (gone.has(i) || el.layerNum !== chosen) {
+      return false;
+    }
+    const half = (penWidth(el) ?? 0) / PEN_UNITS_PER_PX / 2;
+    const grown = {left: rect.left - half, top: rect.top - half, right: rect.right + half, bottom: rect.bottom + half};
+    const line = el.geometry?.points;
+    const stroke = strokes?.get(i);
+    if (stroke === null) {
+      return true;
+    }
+    if (stroke && 'box' in stroke) {
+      const b = stroke.box;
+      return b.left <= grown.right && b.right >= grown.left && b.top <= grown.bottom && b.bottom >= grown.top;
+    }
+    const shapes = Array.isArray(line) && line.length > 0 ? [line] : stroke ?? [];
+    return shapes.some(s => s.some((p, k) => crosses(s[Math.max(0, k - 1)], p, grown)));
+  });
+  return held ? 'strokes' : null;
 }
 
 /**

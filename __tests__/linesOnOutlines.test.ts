@@ -204,13 +204,13 @@ describe('level and upright lines, Grids and Layouts are worked out on outlines 
   const MIXED: RequestDraft[] = [
     {...line({a: {x: 100, y: 700}, b: {x: 1304, y: 700}, direction: 'stacked'}), panels: [{x: 700, y: 1500}]},
     {kind: 'grid', across: 2, down: 2, options: OPTIONS, panels: [{x: 700, y: 1500}]},
-    {kind: 'layout', layout: 'tallLeft', options: OPTIONS, panels: [{x: 400, y: 300}]},
+    {kind: 'layout', layout: 'up:AB/AC', options: OPTIONS, panels: [{x: 400, y: 300}]},
     {...line({a: {x: 1000, y: 100}, b: {x: 1000, y: 1772}, direction: 'sideBySide'}, 16), panels: [{x: 1100, y: 1000}]},
     {kind: 'grid', across: 3, down: 1, options: {...OPTIONS, gaps: sameGaps(16)}, panels: [{x: 300, y: 1500}, {x: 1100, y: 1500}]},
   ];
   /** A Layout on the area inside the margins of a page with no panel, then a Grid and a line in its pieces. */
   const NEW_PAGE: RequestDraft[] = [
-    {kind: 'layout', layout: 'tallLeft', options: OPTIONS, panels: [{x: 700, y: 900}]},
+    {kind: 'layout', layout: 'up:AB/AC', options: OPTIONS, panels: [{x: 700, y: 900}]},
     {kind: 'grid', across: 1, down: 2, options: OPTIONS, panels: [{x: 1100, y: 500}]},
     {...line({a: {x: 300, y: 100}, b: {x: 300, y: 1800}, direction: 'sideBySide'}), panels: [{x: 300, y: 900}]},
   ];
@@ -232,7 +232,7 @@ describe('level and upright lines, Grids and Layouts are worked out on outlines 
     {...line({a: {x: 100, y: 400}, b: {x: 1304, y: 400}, direction: 'stacked'}), panels: [{x: 300, y: 300}, {x: 1000, y: 300}]},
     {kind: 'grid', across: 2, down: 2, options: OPTIONS, panels: [{x: 700, y: 1400}]},
     {...line({a: {x: 100, y: 600}, b: {x: 1304, y: 600}, direction: 'stacked'}, 16), panels: [{x: 300, y: 700}, {x: 1000, y: 700}]},
-    {kind: 'layout', layout: 'tallLeft', options: OPTIONS, panels: [{x: 1000, y: 250}]},
+    {kind: 'layout', layout: 'up:AB/AC', options: OPTIONS, panels: [{x: 1000, y: 250}]},
     {...line({a: {x: 400, y: 100}, b: {x: 400, y: 1872}, direction: 'sideBySide'}), panels: [{x: 400, y: 1100}]},
   ];
   const ownPage = (boxes: Rect[]) => (planOn: 'cells' | 'outlines') => pageOn(planOn, boxes);
@@ -256,7 +256,7 @@ describe('level and upright lines, Grids and Layouts are worked out on outlines 
       const o = removeRequest(outlines, outlines.steps[k].request.id);
       expect(firstDifference({message: c.message, steps: c.plan && answers(c.plan)}, {message: o.message, steps: o.plan && answers(o.plan)})).toBeNull();
     }
-    const moved = (d: RequestDraft): RequestBody => (d.kind === 'line' ? shifted(d, 24) : ({...bodyOf(d), ...(d.kind === 'grid' ? {across: 3} : {layout: 'wideTop'})} as RequestBody));
+    const moved = (d: RequestDraft): RequestBody => (d.kind === 'line' ? shifted(d, 24) : ({...bodyOf(d), ...(d.kind === 'grid' ? {across: 3} : {layout: 'up:AA/BC'})} as RequestBody));
     for (const k of [0, 1]) {
       const c = changeRequest(cells, cells.steps[k].request.id, moved(drafts[k]));
       const o = changeRequest(outlines, outlines.steps[k].request.id, moved(drafts[k]));
@@ -282,7 +282,7 @@ describe('level and upright lines, Grids and Layouts are worked out on outlines 
         store = pressed(store, next, {plan, selection: []} as never);
         plan = next;
       }
-      done(changeRequest(plan, plan.steps[0].request.id, drafts[0].kind === 'line' ? shifted(drafts[0], 24) : ({...bodyOf(drafts[0]), layout: 'wideTop'} as RequestBody)));
+      done(changeRequest(plan, plan.steps[0].request.id, drafts[0].kind === 'line' ? shifted(drafts[0], 24) : ({...bodyOf(drafts[0]), layout: 'up:AA/BC'} as RequestBody)));
       changeRequest(plan, plan.steps[1].request.id, {...bodyOf(drafts[1]), across: 3} as RequestBody);
       removeRequest(plan, plan.steps[1].request.id);
       expect(undoPress(store)).not.toBeNull();

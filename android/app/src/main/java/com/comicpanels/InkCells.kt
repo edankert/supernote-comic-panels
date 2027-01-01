@@ -10,6 +10,30 @@ package com.comicpanels
  */
 object InkCells {
 
+  /** The two greys of this plugin's borders (TASK-0201), as the values of the pen's colours and of the painted picture. */
+  const val DARK_GREY = 157
+  const val LIGHT_GREY = 201
+
+  /** DARK_GREY or LIGHT_GREY when the pixel is opaque and exactly that grey, else 0. */
+  fun greyOf(argb: Int): Int = when (argb) {
+    (0xFF shl 24) or (DARK_GREY * 0x010101) -> DARK_GREY
+    (0xFF shl 24) or (LIGHT_GREY * 0x010101) -> LIGHT_GREY
+    else -> 0
+  }
+
+  /** Sets the bits of the pixels of exactly this grey in n rows of the picture from row y0; true when there is one. */
+  fun packGrey(pixels: IntArray, width: Int, y0: Int, n: Int, grey: Int, bytes: ByteArray): Boolean {
+    var found = false
+    for (i in 0 until n * width) {
+      if (greyOf(pixels[i]) == grey) {
+        val at = y0 * width + i
+        bytes[at shr 3] = (bytes[at shr 3].toInt() or (1 shl (at and 7))).toByte()
+        found = true
+      }
+    }
+    return found
+  }
+
   /** True when the ARGB pixel (the layout of android.graphics.Bitmap.getPixels, not premultiplied) is ink. */
   fun isInk(argb: Int): Boolean {
     val a = argb ushr 24
@@ -17,6 +41,7 @@ object InkCells {
     val r = (argb shr 16) and 0xFF
     val g = (argb shr 8) and 0xFF
     val b = argb and 0xFF
+    if (greyOf(argb) != 0) return true
     return 299 * r + 587 * g + 114 * b < 128000
   }
 

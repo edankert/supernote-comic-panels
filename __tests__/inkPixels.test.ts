@@ -111,6 +111,28 @@ describe("the template's ink pixel by pixel", () => {
     expect([...base64Bytes('AAEC\n/w==')]).toEqual([0, 1, 2, 255]);
   });
 
+  it('white stretches passed over at once give the same bytes as read letter by letter (TASK-0216)', () => {
+    let seed = 216;
+    const next = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    /** Every letter read by itself. */
+    const plain = (text: string) => {
+      const all = [...text].map(c => letters.indexOf(c)).filter(v => v >= 0).map(v => v.toString(2).padStart(6, '0')).join('');
+      return Array.from({length: Math.floor(all.length / 8)}, (_x, i) => parseInt(all.slice(i * 8, i * 8 + 8), 2));
+    };
+    for (let round = 0; round < 500; round++) {
+      // Runs of 'A' of any length at any place, other letters, and now and then a line break or padding, which shift the groups.
+      const text = Array.from({length: 1 + next(8)}, () => {
+        const what = next(10);
+        return what < 5 ? 'A'.repeat(next(60)) : what < 9 ? Array.from({length: next(12)}, () => letters[next(64)]).join('') : '\n=*'[next(3)];
+      }).join('');
+      expect([text, [...base64Bytes(text)]]).toEqual([text, plain(text)]);
+    }
+  });
+
   it("the native decoder's packed bits give the same pixels as the cell-per-pixel map, and nothing off the picture", () => {
     const bits = pack(W, H, black);
     const packed = inkPixelsFromBits(bits, W, H);

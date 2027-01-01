@@ -56,7 +56,7 @@ const shapeText = ({corners, widths}: KeptShape) =>
   [...corners.flatMap(p => [p.x, p.y]), widths.top, widths.right, widths.bottom, widths.left].map(num).join();
 
 /* eslint-disable no-bitwise -- FNV-1a is made of them. */
-function checkOf(text: string): string {
+export function checkOf(text: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
     h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
@@ -66,9 +66,9 @@ function checkOf(text: string): string {
 /* eslint-enable no-bitwise */
 
 /** The part of the tag after `cp1|<id>|s1|`. When the list is too long, the oldest shapes are left out. */
-export function shapeMarkSettings(counter: number, page: Size, shapes: KeptShape[]): string {
+export function shapeMarkSettings(counter: number, page: Size, shapes: KeptShape[], max = MARK_TAG_MAX): string {
   const head = counter + '|' + Math.round(page.width) + 'x' + Math.round(page.height) + '|';
-  const room = MARK_TAG_MAX - HEAD_CHARS - head.length - 9;
+  const room = max - HEAD_CHARS - head.length - 9;
   const texts = shapes.map(shapeText);
   let from = texts.length;
   let length = -1;
@@ -101,6 +101,18 @@ function parseSettings(settings: string, page: Size): {shapes: KeptShape[]; coun
   return shapes.every(s => s !== null) ? {shapes: shapes as KeptShape[], counter: Number(counter)} : null;
 }
 
+/**
+ * The keyword of the text block that keeps the same shapes inside the picture "Template" makes the background
+ * (TASK-0211, RISK-0015). Its text is "s1|" and then the settings of the mark, with every shape, since a picture has room.
+ */
+export const SHAPE_BLOCK_KEYWORD = 'ComicPanels shapes';
+export const shapeBlockText = (page: Size, shapes: KeptShape[]): string => SHAPE_MARK_PART + '|' + shapeMarkSettings(1, page, shapes, Infinity);
+/** The shapes such a text holds for a page of this size; none when it is missing, damaged, unknown or for another size. */
+export function readShapeBlock(text: string | null, page: Size): KeptShape[] {
+  const head = SHAPE_MARK_PART + '|';
+  return text?.startsWith(head) ? parseSettings(text.slice(head.length), page)?.shapes ?? [] : [];
+}
+
 /** The tags of the marks among these elements, of any version. */
 function marksOf(elements: Marked[]) {
   return elements.flatMap(el => {
@@ -124,16 +136,26 @@ export function readShapeMark(elements: Marked[], page: Size): ShapeMark | null 
 /**
  * The mark a Draw puts in when `wanted` are the panels without a border after it, or null when none is needed: the list is as
  * the page's mark has it, which for a page with no mark is empty, and `every` (when given) is what the mark says already.
- * `layer` is that of the mark it replaces, or null.
+ * `layer` is that of the mark it replaces, or null. `under` are the shapes the background picture holds (TASK-0211): a mark
+ * wins over them, so a page with no mark, or one whose marks this Draw takes away (`taking`), gets an empty one when no panel
+ * is without a border.
  */
-export function nextShapeMark(elements: Marked[], page: Size, wanted: KeptShape[], every?: boolean): {settings: string; layer: number | null; every?: boolean} | null {
+export function nextShapeMark(
+  elements: Marked[],
+  page: Size,
+  wanted: KeptShape[],
+  every?: boolean,
+  under: KeptShape[] = [],
+  taking = false,
+): {settings: string; layer: number | null; every?: boolean} | null {
   const now = readShapeMark(elements, page);
   const next = shapeMarkSettings(0, page, wanted);
   const listOf = (shapes: KeptShape[]) => shapes.map(shapeText).sort().join(';');
   // What would be read back, so a list cut short for its length is not put in again at every Draw.
   const kept = parseSettings(next, page)?.shapes ?? [];
   const says = every ?? !!now?.every;
-  if (listOf(kept) === listOf(now?.shapes ?? []) && says === !!now?.every) {
+  const overrules = wanted.length === 0 && under.length > 0 && (!now || taking);
+  if (!overrules && listOf(kept) === listOf(now?.shapes ?? []) && says === !!now?.every) {
     return null;
   }
   return {settings: freshShapeMark(elements, page, wanted), layer: now?.layer ?? null, ...(says ? {every: true} : {})};

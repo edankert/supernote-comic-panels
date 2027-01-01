@@ -42,7 +42,8 @@ describe('the words on the screen (TASK-0065)', () => {
   it('names lines, Grid, gaps, tools and buttons the same way everywhere', () => {
     expect(Object.values(ADD_LINE_LABELS)).toEqual(['Vertical line', 'Horizontal line']);
     expect(GRID_ROW_NAMES).toEqual({across: 'Columns', down: 'Rows'});
-    expect(GAP_NAMES).toEqual({sideBySide: 'Horizontal', stacked: 'Vertical'});
+    // Named after the way the gap runs (TASK-0208): "Horizontal" lies between panels on top of each other.
+    expect(GAP_NAMES).toEqual({sideBySide: 'Vertical', stacked: 'Horizontal'});
     expect(TOOL_LABELS).toEqual({grid: 'Grid', layout: 'Layout', start: 'Start again', outer: 'Outer border'});
     expect(Object.values(SELECTION_BUTTONS)).toEqual(['Select all', 'Deselect all', 'Merge', 'Border off', 'Clear drawing', 'Undo', 'Redo']);
     expect(SNAP_LABEL).toBe('Snap');

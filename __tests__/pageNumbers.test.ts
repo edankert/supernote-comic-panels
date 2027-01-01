@@ -2,6 +2,7 @@
  * TASK-0162: "Use for new pages" takes the margins and the gaps from the panels on the page, to the pixel. No Supernote needed.
  * @format
  */
+import '../testing/plainGrids';
 import {linePixels} from '../src/edits';
 import type {Point, Rect} from '../src/geometry';
 import {inkPixelsFromGrid} from '../src/inkPixels';
@@ -133,7 +134,7 @@ describe('"Use for new pages" gives back the margins and gaps the page was made 
     ];
     const got = taken(templatePage(lines));
     expect(Math.abs(got.gaps.stacked - 40)).toBeLessThanOrEqual(1);
-    expect(got.missing).toEqual(['horizontal gap']);
+    expect(got.missing).toEqual(['vertical gap']);
   });
 
   it('a page without panels keeps everything and names it', () => {
@@ -145,7 +146,7 @@ describe('"Use for new pages" gives back the margins and gaps the page was made 
   it('a value outside the limits stays and is named', () => {
     const got = taken(templatePage(layoutLines({top: 650, bottom: 650, left: 50, right: 50}, sameGaps(120), 6, 'rows2')));
     expect(got.margins.top).toBe(START.margins.top);
-    expect(got.outside).toEqual(expect.arrayContaining(['top margin', 'vertical gap']));
+    expect(got.outside).toEqual(expect.arrayContaining(['top margin', 'horizontal gap']));
     expect(got.gaps.stacked).toBe(START.gaps.stacked);
   });
 

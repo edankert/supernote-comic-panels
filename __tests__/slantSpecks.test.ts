@@ -108,10 +108,13 @@ for (const upright of [false, true]) {
               1,
               upright,
             );
-            const blacks = plannedLines(planChanges(a)).filter(l => !l.white);
+            // The objects are made once, as `hits` works out a line's answer function once for each object.
+            const blacks = plannedLines(planChanges(a))
+              .filter(l => !l.white)
+              .map(l => ({...l, white: false}));
             const old = specks.filter(p => {
               const [x, y] = p.split(',').map(Number);
-              return !blacks.some(l => hits({...l, white: false}, x, y));
+              return !blacks.some(l => hits(l, x, y));
             });
             if (old.length + holes.length > 0) {
               left.push(

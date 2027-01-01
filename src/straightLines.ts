@@ -9,7 +9,8 @@ import type {Size} from './geometry';
 /**
  * The stored size of a page of each size the Supernote has, down and across, as sn-plugin-lib 0.2.5 gives them
  * (src/utils/PointUtils.ts: `getRealMaxX` is the stored size down, `getRealMaxY` across). Only the 1920 x 2560 page was
- * measured; the other sizes are calculated.
+ * measured; the other sizes are calculated. A note file of a landscape Manta states 16224 down and 21632 across for its
+ * 2560 x 1920 page, as listed here; how a point is read back there was not measured (TASK-0185).
  */
 const STORED_SIZES: Record<string, {down: number; across: number}> = {
   '1920x2560': {down: 21632, across: 16224},

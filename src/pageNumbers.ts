@@ -12,10 +12,12 @@ import type {SettingName, Settings} from './settings';
 import {GAP_MAX, GAP_MIN, MARGIN_MAX, type Gaps, type Margins} from './layouts';
 import {panelBoundsOfPlan, panelSidesOfPlan, planChanges, shapesToMark, type Plan} from './requests';
 import type {DrawAs} from './template';
+import {sideOf, widthOf, type Outline} from './outlineShape';
+import {penShift} from './panel-picture';
 
 /** The names the message uses, in the order they are named. */
 export const MARGIN_NAMES: Record<keyof Margins, string> = {top: 'top margin', left: 'left margin', bottom: 'bottom margin', right: 'right margin'};
-export const GAP_NAMES: Record<keyof Gaps, string> = {sideBySide: 'horizontal gap', stacked: 'vertical gap'};
+export const GAP_NAMES: Record<keyof Gaps, string> = {stacked: 'horizontal gap', sideBySide: 'vertical gap'};
 
 /** What a look at the page gives: the numbers to set, and the names of those the page does not show or shows outside the limits. */
 export type Taken = {margins: Margins; gaps: Gaps; width: BorderWidthChoice | null; widthPx?: number | null; colour: BorderColour | null; missing: string[]; outside: string[]};
@@ -23,6 +25,8 @@ export const WIDTH_NAME = 'border width';
 
 /** Lines of two panels this close together are one shared border, not a gap. */
 const SHARED_PX = 2;
+/** A side whose two ends differ by no more than this is level or upright. */
+const LEVEL_PX = 1;
 /** Borders further apart than this are no gap: the space holds no panel. */
 const APART_MAX_PX = 160;
 /** How much the leans of the two borders of a slanted gap may differ, as pixels across for each pixel along. */
@@ -94,6 +98,11 @@ function read(sides: PanelSides, own: OwnLine[]): Read | null {
   return out;
 }
 
+function boundsOf(o: Outline): Rect {
+  const [xs, ys] = [o.corners.map(c => c.x), o.corners.map(c => c.y)];
+  return {left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys)};
+}
+
 const overlap = (a: {lo: number; hi: number}, b: {lo: number; hi: number}) => Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo);
 
 /** The distances from each panel's side `near` to the side `far` of the nearest panels beyond it, along straight borders. */
@@ -133,7 +142,7 @@ function slantedGaps(panels: Read[], near: Side, far: Side): number[] {
 }
 
 /** The value that occurs most; the smaller one of two that occur as often. */
-function mostOf(values: number[]): number | null {
+export function mostOf(values: number[]): number | null {
   const counts = new Map<number, number>();
   values.forEach(v => counts.set(v, (counts.get(v) ?? 0) + 1));
   return [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? null;
@@ -199,6 +208,42 @@ function measure(panels: Read[], all: {read: Read | null; bounds: Rect}[], size:
   };
 }
 
+/** One side of a panel on outlines, as `read` says it of a measured side. */
+function readOutline(o: Outline, planned: boolean): Read | null {
+  if (o.ink) {
+    return null;
+  }
+  const out: Read = {straight: {}, slant: {}, widths: [], colours: []};
+  if (o.corners.length !== 4) {
+    return null;
+  }
+  SIDES.forEach((side, i) => {
+    const s = o.sides[i];
+    const w = widthOf(s);
+    if (w === 0) {
+      return;
+    }
+    out.widths.push(w);
+    if (s.by === 'own') {
+      out.colours.push(s.penColor);
+    }
+    const level = isLevel(side);
+    const along = (p: Point) => (level ? p.x : p.y);
+    const across = (p: Point) => (level ? p.y : p.x);
+    const [a, b] = sideOf(o, i);
+    const [p, q] = along(a) <= along(b) ? [a, b] : [b, a];
+    if (Math.abs(across(q) - across(p)) <= LEVEL_PX) {
+      // The place of a line is its middle without the shift of its width. A border the plan laid on the margins has its middle
+      // on the margin itself.
+      out.straight[side] = {at: Math.round((across(p) + across(q)) / 2 - (planned ? 0 : penShift(w))), lo: along(p), hi: along(q)};
+      return;
+    }
+    const lean = (across(q) - across(p)) / (along(q) - along(p));
+    out.slant[side] = {from: along(p), to: along(q), lean, at: x => across(p) + lean * (x - along(p))};
+  });
+  return out;
+}
+
 /** The margins, gaps, width and colour of the panels of the plan; `current` stays where the page shows nothing or something outside the limits. */
 export function takeFromPage(plan: Plan, current: {margins: Margins; gaps: Gaps}): Taken {
   const {size, lines} = plan.page;
@@ -211,7 +256,23 @@ export function takeFromPage(plan: Plan, current: {margins: Margins; gaps: Gaps}
     const [xs, ys] = [corners.map(c => c.x), corners.map(c => c.y)];
     return {read: null, bounds: {left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys)}};
   });
-  const found = measure(panels, [...all, ...bare], size);
+  return taken(panels, [...all, ...bare], size, current);
+}
+
+/**
+ * The same from panels on outlines (TASK-0199): `planNow(plan).panels`. A panel with a border taken off still lies where
+ * its corners are. The area of a new page and the empty places found at the opening are no panels. `planned` says that the
+ * plan made every panel here, on a page that had none.
+ */
+export function takeFromOutlines(outlines: Outline[], size: Size, current: {margins: Margins; gaps: Gaps}, planned = false): Taken {
+  const all = outlines
+    .filter(o => !o.area && !o.open)
+    .map(o => ({read: readOutline(o, planned), bounds: boundsOf(o)}));
+  return taken(all.flatMap(p => p.read ?? []), all, size, current);
+}
+
+function taken(panels: Read[], all: {read: Read | null; bounds: Rect}[], size: Size, current: {margins: Margins; gaps: Gaps}): Taken {
+  const found = measure(panels, all, size);
   const colour = mostOf(panels.flatMap(p => p.colours));
   const out: Taken = {
     margins: {...current.margins},
@@ -260,8 +321,8 @@ export function takeFromPage(plan: Plan, current: {margins: Margins; gaps: Gaps}
 }
 
 /** What the working page takes at an opening: the same numbers. A name of its own, so that tests of other things can leave the page at the values set last. */
-export function numbersAtOpening(plan: Plan, current: {margins: Margins; gaps: Gaps}): Taken {
-  return takeFromPage(plan, current);
+export function numbersAtOpening(outlines: Outline[], size: Size, current: {margins: Margins; gaps: Gaps}): Taken {
+  return takeFromOutlines(outlines, size, current);
 }
 
 /** The width of the list nearest to `px`, the thinner one when two are equally near. */

@@ -1,6 +1,5 @@
 /**
- * The end of a Draw on the working page (TASK-0144) and what the band says before "Update this page" about key words
- * (TASK-0114). The device calls of Draw are stand-ins that answer as each test says. No Supernote is needed.
+ * The end of a Draw on the working page (TASK-0144). The device calls of Draw are stand-ins that answer as each test says. No Supernote is needed.
  */
 import React from 'react';
 import {Image, Pressable, Text, View} from 'react-native';
@@ -12,20 +11,20 @@ const mockDevice = {
   /** What the dialog answers: true the right button, false the left one, null when it threw, 'never' when it is tapped away. */
   answer: false as boolean | null | 'never',
   dialogs: [] as string[][],
-  keyWordsAtOpen: 0,
-  keyWordsAtDraw: 0 as number | null,
   draw: {outcome: 'drawn'} as Record<string, unknown> | 'throws' | 'hangs',
   made: {outcome: 'done'} as Record<string, unknown>,
-  namedAtDraw: undefined as number | null | undefined,
   close: 'closes' as 'closes' | 'rejects' | 'never',
-  /** The page number of a Draw that never ended, or null. */
-  unfinishedRun: null as number | null,
+  /** A run that never ended, or null. */
+  unfinishedRun: null as {page: number; how: 'add' | 'update' | null} | null,
   templateHangs: false,
-  keyWordsHang: false,
   /** Ends a Draw that hangs. */
   drawDone: null as ((report?: Record<string, unknown>) => void) | null,
   /** True while the time limit of a whole drawing is not to run out (TASK-0156). */
   holdLimit: false,
+  /** When true, the run that never ended is still being cut; `cutDone` ends it. */
+  cutting: false,
+  cutDone: null as (() => void) | null,
+  saves: 0,
   /** Ends a template run that hangs. */
   madeDone: null as (() => void) | null,
 };
@@ -64,7 +63,11 @@ jest.mock('../src/supernote', () => {
         await new Promise(() => {});
       }
     },
-    takeUnfinishedRun: async () => {
+    takeUnfinishedRun: async (_p: unknown, noCutLeft: () => void) => {
+      if (mockDevice.cutting) {
+        await new Promise<void>(done => (mockDevice.cutDone = done));
+      }
+      noCutLeft();
       const page = mockDevice.unfinishedRun;
       mockDevice.unfinishedRun = null;
       return page;
@@ -78,20 +81,21 @@ jest.mock('../src/supernote', () => {
       mockDevice.dialogs.push([text, close, openAgain]);
       return mockDevice.answer === 'never' ? new Promise(() => {}) : mockDevice.answer;
     },
-    readKeyWordCount: async () => (mockDevice.keyWordsHang ? new Promise(() => {}) : mockDevice.keyWordsAtDraw),
     readCurrentPage: async () => {
       mockDevice.calls.push('open');
       return {filePath: '/Note/a.note', page: 0, size: {width: 1920, height: 2560}};
     },
     readLassoBox: async () => null,
-    saveNote: async () => {},
+    saveNote: async () => {
+      mockDevice.saves++;
+    },
     readLayers: async () => layers,
     readOwnElements: async () => [LINE],
     readOwnList: async () => ({own: [LINE], list: [LINE]}),
     readPageElements: async () => [{ref: 0, el: LINE, points: LINE.geometry.points, white: false, order: 0, straight: true, widthPx: 6}],
     makePagePicture: async () => 'file:///page.png',
     readTemplateMap: async () => ({map: emptyGrid({width: 1920, height: 2560}), pixels: {ink: () => false}, note: null, timings: null}),
-    readTemplateFacts: async () => ({items: [], keyWords: mockDevice.keyWordsAtOpen}),
+    readTemplateFacts: async () => ({items: [], noteRefusal: null}),
     drawPlan: async () => {
       mockDevice.calls.push('drawPlan');
       if (mockDevice.draw === 'hangs') {
@@ -102,9 +106,8 @@ jest.mock('../src/supernote', () => {
       }
       return {blackLines: 1, whiteMarks: 0, inserted: 1, removed: 0, oldLines: 0, oldRemoved: 0, oldKept: null, recounts: [], layerName: 'Panels', layerId: 1, reloaded: true, totalMs: 1, undo: 'works', ...mockDevice.draw};
     },
-    makePageTemplate: async (_p: unknown, choices: {page: string}, _l: unknown, _b: unknown, opts: {keyWords?: number | null}) => {
+    makePageTemplate: async (_p: unknown, choices: {page: string}, _l: unknown, _b: unknown) => {
       mockDevice.calls.push('makePageTemplate');
-      mockDevice.namedAtDraw = opts.keyWords;
       if (mockDevice.templateHangs) {
         await new Promise<void>(resolve => (mockDevice.madeDone = resolve));
       }
@@ -115,7 +118,7 @@ jest.mock('../src/supernote', () => {
 
 import App from '../App';
 import {BUTTON_COMIC_PANELS} from '../src/buttons';
-import {DRAW_ERROR_TEXT, KEY_WORDS_CHANGED_TEXT, NOTHING_CHANGED_TEXT, PAGE_MOVED_ON_TEXT, TEMPLATE_PAGE_REPLACED_WARNING, PART_DONE_TEXT, bothPagesText, keyWordsWarning, unfinishedRunText, DRAW_UNDER_WAY_TEXT} from '../src/template';
+import {DRAW_ERROR_TEXT, LINES_LEFT_TEXT, NOTHING_CHANGED_TEXT, NOT_SHOWN_TEXT, NO_BACKUP_TEXT, PAGE_MOVED_ON_TEXT, PART_DONE_TEXT, unfinishedRunText, DRAW_UNDER_WAY_TEXT} from '../src/template';
 
 const realSetTimeout = globalThis.setTimeout;
 beforeAll(() => {
@@ -180,9 +183,24 @@ const draw = async (mode: 'Layer' | 'Template') => {
   await press('Draw');
 };
 beforeEach(() => {
-  Object.assign(mockDevice, {calls: [], answer: false, dialogs: [], keyWordsAtOpen: 0, keyWordsAtDraw: 0, draw: {outcome: 'drawn'}, made: {outcome: 'done'}, namedAtDraw: undefined, close: 'closes', unfinishedRun: null, templateHangs: false, keyWordsHang: false, drawDone: null, holdLimit: false, madeDone: null});
+  Object.assign(mockDevice, {calls: [], answer: false, dialogs: [], draw: {outcome: 'drawn'}, made: {outcome: 'done'}, close: 'closes', unfinishedRun: null, templateHangs: false, drawDone: null, holdLimit: false, madeDone: null, cutting: false, cutDone: null, saves: 0});
 });
 afterEach(() => act(() => tree.unmount()));
+
+describe('TASK-0194 a write to the note file that broke off is cut off before the note is saved', () => {
+  it('saves the note only when the cut of the opening has ended', async () => {
+    mockDevice.cutting = true;
+    act(() => {
+      tree = TestRenderer.create(<App />);
+    });
+    await reopen();
+    expect(mockDevice.saves).toBe(0);
+    mockDevice.cutting = false;
+    await act(async () => mockDevice.cutDone!());
+    await settle();
+    expect(mockDevice.saves).toBe(1);
+  });
+});
 
 describe('TASK-0144 a dialog says when Draw did not finish', () => {
   it.each(['Layer', 'Template'] as const)('after a good Draw with "%s" the screen closes and no dialog shows', async mode => {
@@ -227,45 +245,14 @@ describe('TASK-0144 a dialog says when Draw did not finish', () => {
   });
 
   it.each([
-    ['both pages stayed', {outcome: 'old-not-removed', pageNumber: 2}, bothPagesText(1, 2)],
-    ['the copy failed and the added page is left', {outcome: 'not-copied', newPageLeft: true, pageNumber: 2}, bothPagesText(1, 2)],
-    ['nothing changed', {outcome: 'not-copied', newPageLeft: false}, NOTHING_CHANGED_TEXT],
+    ['the new background does not show', {outcome: 'not-shown', page: 'update'}, NOT_SHOWN_TEXT],
+    ['lines stayed on the page', {outcome: 'lines-left', page: 'update'}, LINES_LEFT_TEXT],
+    ['the note could not be backed up', {outcome: 'no-backup', page: 'update'}, NO_BACKUP_TEXT],
+    ['nothing changed', {outcome: 'not-changed', page: 'update'}, NOTHING_CHANGED_TEXT],
   ])('with "Template", when %s', async (_how, made, text) => {
     mockDevice.made = made;
     await draw('Template');
     expect(mockDevice.dialogs.map(d => d[0])).toEqual([text]);
-  });
-});
-
-describe('TASK-0114 the band says before Draw how many key words will be lost', () => {
-  it('names them first, then that the page is replaced, and hands the number to Draw', async () => {
-    mockDevice.keyWordsAtOpen = 2;
-    mockDevice.keyWordsAtDraw = 2;
-    await open('Template');
-    const said = band();
-    expect(said).toContain(keyWordsWarning(2) + ' ' + TEMPLATE_PAGE_REPLACED_WARNING);
-    await press('Draw');
-    expect(mockDevice.namedAtDraw).toBe(2);
-  });
-
-  it.each([
-    ['another number at Draw', 3],
-    ['no number at Draw', null],
-  ])('with %s, Draw changes nothing and says so', async (_what, now) => {
-    mockDevice.keyWordsAtOpen = 2;
-    mockDevice.keyWordsAtDraw = now;
-    await draw('Template');
-    expect(mockDevice.calls).toEqual(['close', 'dialog']);
-    expect(mockDevice.dialogs.map(d => d[0])).toEqual([KEY_WORDS_CHANGED_TEXT]);
-  });
-
-  it.each([
-    ['with "Layer", which keeps the page', 'Layer', 2],
-    ['on a page without key words', 'Template', 0],
-  ] as const)('gives no warning %s', async (_what, mode, count) => {
-    mockDevice.keyWordsAtOpen = count;
-    await open(mode);
-    expect(band()).not.toContain('key word');
   });
 });
 
@@ -274,7 +261,7 @@ describe('review of 2026-12-28: the end of a Draw', () => {
     it.each(['rejects', 'never'] as const)('closePluginView %s: the dialog still shows and Draw is not left busy', async how => {
       mockDevice.close = how;
       mockDevice.draw = {outcome: 'changed'};
-      mockDevice.made = {outcome: 'not-copied'};
+      mockDevice.made = {outcome: 'not-changed'};
       await draw(mode);
       await settle();
       expect(mockDevice.dialogs).toHaveLength(1);
@@ -294,23 +281,16 @@ describe('review of 2026-12-28: the end of a Draw', () => {
     expect(band()).not.toContain(PAGE_MOVED_ON_TEXT);
   });
 
-  it('5: the next opening says once that the last Draw did not finish, and names both pages', async () => {
-    mockDevice.unfinishedRun = 1;
+  it('5: the next opening says once that the last Draw did not finish, and names the page', async () => {
+    mockDevice.unfinishedRun = {page: 1, how: 'update'};
     await open('Layer');
-    expect(band()).toContain(unfinishedRunText(1));
+    expect(band()).toContain(unfinishedRunText({page: 1, how: 'update'}));
     await reopen();
-    expect(band()).not.toContain(unfinishedRunText(1));
+    expect(band()).not.toContain(unfinishedRunText({page: 1, how: 'update'}));
   });
 
-  it('second review 5: a count of key words that never answers ends the Draw, and nothing was changed', async () => {
-    mockDevice.keyWordsHang = true;
-    await draw('Template');
-    await settle();
-    expect(mockDevice.calls).toEqual(['close', 'dialog']);
-    expect(mockDevice.dialogs.map(d => d[0])).toEqual([NOTHING_CHANGED_TEXT]);
-  });
-
-  it.each(['Layer', 'Template'] as const)('second review 5: with "%s", a drawing that never answers frees the screen, says it may have done a part, and no other Draw starts until it ends', async mode => {
+  // TASK-0197: with "Template" no line is drawn, so only "Layer" has a drawing that can hang.
+  it.each(['Layer'] as const)('second review 5: with "%s", a drawing that never answers frees the screen, says it may have done a part, and no other Draw starts until it ends', async mode => {
     mockDevice.draw = 'hangs';
     await open(mode);
     await press('Start again');

@@ -8,5 +8,5 @@ import type {takeFromPage} from '../src/pageNumbers';
 export const asLastSet = () => ({
   ...jest.requireActual('../src/pageNumbers'),
   hasBorderLines: () => false,
-  numbersAtOpening: (_plan: unknown, current: Parameters<typeof takeFromPage>[1]) => ({...current, width: null, colour: null, missing: [], outside: []}),
+  numbersAtOpening: (_outlines: unknown, _size: unknown, current: Parameters<typeof takeFromPage>[1]) => ({...current, width: null, colour: null, missing: [], outside: []}),
 });

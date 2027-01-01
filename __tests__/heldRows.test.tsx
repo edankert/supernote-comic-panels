@@ -145,7 +145,7 @@ describe.each(DIRECTIONS)('− and + on the place of a %s line whose pieces lie 
     ['three rows', [0, 6, 0], []],
     ['three rows on the page', [8, 0, 8], [0, 1, 2]],
     ['planned and drawn mixed', [0, -6, 0], [0, 2]],
-  ] as [string, number[], number[]][])('moves the whole line 4 px and + then − puts it back, %s', (_n, offsets, drawnRows) => {
+  ] as [string, number[], number[]][])('moves the whole line 1 px and + then − puts it back, %s', (_n, offsets, drawnRows) => {
     for (const lean of [0, 0.1]) {
       const how = {offsets, lean, drawnRows};
       const {plan} = cuts(d, how);
@@ -160,7 +160,7 @@ describe.each(DIRECTIONS)('− and + on the place of a %s line whose pieces lie 
           current = done.plan;
           ref = done.line;
           const now = wholeLine(current, ref, [])!;
-          expect([lean, i, by, Math.round(across(d, heldMiddle(now)) - across(d, heldMiddle(was)))]).toEqual([lean, i, by, 4 * by]);
+          expect([lean, i, by, Math.round(across(d, heldMiddle(now)) - across(d, heldMiddle(was)))]).toEqual([lean, i, by, by]);
           expect(piecesOf(now)).toHaveLength(offsets.length);
         }
         expect(named(wholeLine(current, ref, [])!)).toEqual(named(start));
@@ -283,7 +283,7 @@ describe.each(DIRECTIONS)('a %s line held as one, at the edges of what can happe
     const held = [0, 2].map(i => named(wholeAt(off.plan, d, how, i)));
     expect(held[0]).toEqual(held[1]);
     const done = must(changeLine(off.plan, {line: tapRow(off.plan, d, how, 0).ref, together: [], nudge: 'across', by: 1}));
-    expect(Math.round(across(d, heldMiddle(wholeLine(done.plan, done.line, [])!)))).toBe(Math.round(across(d, heldMiddle(wholeAt(off.plan, d, how, 0)))) + 4);
+    expect(Math.round(across(d, heldMiddle(wholeLine(done.plan, done.line, [])!)))).toBe(Math.round(across(d, heldMiddle(wholeAt(off.plan, d, how, 0)))) + 1);
   });
 
   it('goes to the page edge as one, and the next tap holds it there', () => {

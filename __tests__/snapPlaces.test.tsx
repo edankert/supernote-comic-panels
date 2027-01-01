@@ -1,6 +1,6 @@
 /**
  * A selected line fits the panels as they are now (TASK-0139), snaps first to the whole gap of a panel beside it and to the
- * other places of TASK-0140, and the column shows its X and Y and moves the whole line (TASK-0141).
+ * other places of TASK-0140, and the column shows the place of its selected point and moves it (TASK-0205).
  */
 import React from 'react';
 import TestRenderer, {act} from 'react-test-renderer';
@@ -11,7 +11,7 @@ import {sameGaps, sameMargins} from '../src/layouts';
 import {gripAtPen, lineAtPen, penReadout, warmLinePreview} from '../src/lineAtPen';
 import {LineGrips} from '../src/LineGrips';
 import type {ReadElement} from '../src/panels';
-import {pageLinesFor, placeReadout, snapName, writeTag} from '../src/plan';
+import {pageLinesFor, writeTag} from '../src/plan';
 import {addLine, alongWith, changeLine, emptyPlan, heldLine, heldLineAt, heldSnapTargets, outlinesOf, type HeldRef, type Plan, type PlanPage} from '../src/requests';
 import {Tools} from '../src/Tools';
 import {templatePage} from '../testing/templatePage';
@@ -141,14 +141,14 @@ describe('a selected line fits the panels as they are now (TASK-0139)', () => {
 });
 
 describe('Snap takes the whole gap first and knows more places (TASK-0140)', () => {
-  it('a new upright line takes the gap below from 60 px, and names it', () => {
+  it('a new upright line takes the gap below from 60 px', () => {
     const plan = start(ROWS());
     const a = add(plan, {x: 762, y: 350}, 'sideBySide', true);
     expect(a.snapped).toBe('gap');
     expect(mid(done(a), a.line).x).toBeCloseTo(702, 0);
     warmLinePreview(plan);
     const pen = lineAtPen(plan, [], {x: 762, y: 350}, 'sideBySide', 48, true);
-    expect([pen.name, pen.at]).toEqual(['gap below', 702]);
+    expect([pen.snapped, pen.at]).toEqual(['gap', 702]);
   });
 
   it('a new level line takes the gap beside it', () => {
@@ -158,7 +158,7 @@ describe('Snap takes the whole gap first and knows more places (TASK-0140)', () 
     expect(a.snapped).toBe('gap');
     expect(mid(done(a), a.line).y).toBeCloseTo(524, 0);
     warmLinePreview(plan);
-    expect(lineAtPen(plan, [{x: 350, y: 300}], {x: 350, y: 470}, 'stacked', 48, true).name).toBe('gap right');
+    expect(lineAtPen(plan, [{x: 350, y: 300}], {x: 350, y: 470}, 'stacked', 48, true).snapped).toBe('gap');
   });
 
   it('a moved planned line and a moved border on the page take it too, and the pen shows that place', () => {
@@ -173,7 +173,7 @@ describe('Snap takes the whole gap first and knows more places (TASK-0140)', () 
       expect(Math.abs(acrossAfter(answer) - want)).toBeLessThanOrEqual(1);
       const h = heldLine(plan, line)!;
       const shown = gripAtPen(h, 'middle', {x: 755, y: mid(plan, line).y}, true, heldSnapTargets(plan, line));
-      expect(shown.name).toBe('gap below');
+      expect(shown.snapped).toBe('gap');
       expect(Math.abs(shown.line.a.x - want)).toBeLessThanOrEqual(1);
     }
   });
@@ -209,25 +209,26 @@ describe('Snap takes the whole gap first and knows more places (TASK-0140)', () 
     expect(let_go(plan, ref, 670).snapped).toBe('gap');
   });
 
-  it('takes quarters and fifths from close by, and no tenths', () => {
+  it('takes quarters from close by, and no fifths or tenths', () => {
     const plan = start(pageOf([box(100, 100, 1304, 600)]));
     // Inside borders 103 and 1301.
     for (const [at, kind, want] of [
       [410, 'quarter', 402.5],
-      [350, 'fifth', 342.6],
     ] as const) {
       const a = add(plan, {x: at, y: 350}, 'sideBySide', true);
       expect(a.snapped).toBe(kind);
       expect(Math.abs(mid(done(a), a.line).x - want)).toBeLessThanOrEqual(1);
     }
-    expect(add(plan, {x: 103 + 1198 / 10, y: 350}, 'sideBySide', true).snapped).toBeNull();
+    for (const x of [103 + 1198 / 10, 350]) {
+      expect(add(plan, {x, y: 350}, 'sideBySide', true).snapped).toBeNull();
+    }
   });
 
   it('a fraction pulls from no more than a third of the way to the next', () => {
     const plan = start(pageOf([box(100, 100, 400, 600)]));
     const a = add(plan, {x: 250, y: 350}, 'sideBySide');
-    for (const t of targetsOf(done(a), a.line).filter(x => x.kind === 'fifth' || x.kind === 'quarter')) {
-      expect(t.reach).toBeLessThanOrEqual((294 * 0.05) / 3 + 0.01);
+    for (const t of targetsOf(done(a), a.line).filter(x => x.kind === 'quarter')) {
+      expect(t.reach).toBeLessThanOrEqual(294 / 12 / 3 + 0.01);
     }
   });
 
@@ -238,10 +239,6 @@ describe('Snap takes the whole gap first and knows more places (TASK-0140)', () 
     expect(snapLine(line, [{kind: 'quarter', at: 100, reach: 8}])).toBeNull();
   });
 
-  it('names every place', () => {
-    expect([snapName({kind: 'gap', where: 'above'}), snapName({kind: 'margin'}), snapName({kind: 'quarter'}), snapName({kind: 'three-fifths'})]).toEqual(['gap above', 'margin', '1/4', '3/5']);
-  });
-
   it('an end grip takes the angle of another slanted border', () => {
     const slanted = pageOf([box(100, 100, 1304, 600)], [[{x: 200, y: 700}, {x: 326, y: 1200}]]);
     const a = add(start(slanted), {x: 700, y: 350}, 'sideBySide');
@@ -250,7 +247,7 @@ describe('Snap takes the whole gap first and knows more places (TASK-0140)', () 
     // The other border leans 14.1 degrees; 14 degrees and no other of 0, 15, 30 or 45 is near 12.
     const to = {x: h.ends[0].x + Math.tan((12 * Math.PI) / 180) * 500, y: h.ends[1].y};
     const shown = gripAtPen(h, 'to', to, true, heldSnapTargets(plan, a.line));
-    expect([shown.name, Math.round((shown.degrees ?? 0) * 10) / 10]).toEqual(['same angle', 14.1]);
+    expect(Math.round((shown.degrees ?? 0) * 10) / 10).toBe(14.1);
     const answer = changeLine(plan, {line: a.line, grip: 'to', to, snap: true, together: []});
     expect(Math.round((answer.degrees ?? 0) * 10) / 10).toBe(14.1);
   });
@@ -262,53 +259,48 @@ describe('Snap takes the whole gap first and knows more places (TASK-0140)', () 
   });
 });
 
-describe('the numbers show X and Y and move the whole line (TASK-0141)', () => {
+describe('the row "Selected" shows the selected point and moves it by 1 px (TASK-0205)', () => {
   const upright = () => {
     const a = add(start(ROWS()), {x: 400, y: 350}, 'sideBySide');
     return {plan: done(a), line: a.line};
   };
-  const tools = (held: ReturnType<typeof heldLine>, onStep: (part: string, by: number) => void = () => {}) => {
+  const tools = (held: ReturnType<typeof heldLine>, point: 'from' | 'middle' | 'to' = 'middle', onStep: (part: 'selected' | 'angle', by: 1 | -1) => void = () => {}) => {
     let tree!: TestRenderer.ReactTestRenderer;
     act(() => {
-      tree = TestRenderer.create(<Tools on grid={null} onNumbers={() => {}} outer={false} held={held} slants onStep={onStep} />);
+      tree = TestRenderer.create(<Tools on grid={null} onNumbers={() => {}} outer={false} held={held} point={point} slants onStep={onStep} />);
     });
     return tree;
   };
   const rows = (tree: TestRenderer.ReactTestRenderer) =>
     tree.root.findAll(n => n.props.testID === 'tool-row' && typeof n.type === 'string').map(r => r.findAllByType(Text).map(t => t.props.children).join(' '));
-  const off = (tree: TestRenderer.ReactTestRenderer, label: string) => tree.root.findAll(n => n.props.accessibilityLabel === label && n.props.accessibilityState !== undefined)[0].props.accessibilityState.disabled;
+  const labels = (tree: TestRenderer.ReactTestRenderer) =>
+    tree.root.findAll(n => typeof n.type === 'string' && / [−+]$/.test(n.props.accessibilityLabel ?? '')).map(n => n.props.accessibilityLabel);
 
-  it('shows the middle of an upright, a level and a slanted line, with buttons on the way it crosses', () => {
+  it('says where the middle or an end lies, and its buttons say which point it is', () => {
     const {plan, line} = upright();
     const h = heldLine(plan, line)!;
-    expect(placeReadout(h).map(r => [r.name, r.value, r.moves])).toEqual([
-      ['X', '400 px', true],
-      ['Y', '350 px', false],
-    ]);
-    const level = {...h, direction: 'stacked' as const, ends: [{x: 100, y: 300}, {x: 300, y: 300}] as [Point, Point]};
-    expect(placeReadout(level).map(r => [r.value, r.moves])).toEqual([['200 px', false], ['300 px', true]]);
     const slanted = {...h, ends: [{x: 390, y: 100}, {x: 430, y: 600}] as [Point, Point]};
-    expect(placeReadout(slanted).map(r => [r.value, r.moves])).toEqual([['410 px', true], ['350 px', false]]);
-    const pressed: unknown[] = [];
-    const tree = tools(h, (part, by) => pressed.push([part, by]));
-    expect(rows(tree).slice(0, 2)).toEqual(['X − 400 px +', 'Y − 350 px +']);
-    expect([off(tree, 'X +'), off(tree, 'X −')]).toEqual([false, false]);
-    expect(rows(tree)).toHaveLength(5);
+    expect((['middle', 'from', 'to'] as const).map(p => rows(tools(slanted, p)))).toEqual([['Selected − 410 px +', 'Angle − 4.6° +'], ['Selected − 390 px +', 'Angle − 4.6° +'], ['Selected − 430 px +', 'Angle − 4.6° +']]);
+    const level = {...h, direction: 'stacked' as const, ends: [{x: 100, y: 300}, {x: 300, y: 340}] as [Point, Point]};
+    expect(rows(tools(level, 'to'))).toEqual(['Selected − 340 px +', 'Angle − 11.3° +']);
+    expect(labels(tools(level, 'to'))).toEqual(['Right end −', 'Right end +', 'Angle −', 'Angle +']);
+    expect(labels(tools(h))).toEqual(['Middle of the line −', 'Middle of the line +', 'Angle −', 'Angle +']);
+    expect(rows(tools(null))).toEqual(['Selected − – +', 'Angle − – +']);
   });
 
-  it('− and + move the whole line, and lines in line as with the grip', () => {
+  it('− and + move the whole line by 1 px, and lines in line as with the grip', () => {
     const {plan, line} = upright();
     const answer = changeLine(plan, {line, nudge: 'across', by: 1, together: []});
     const h = heldLine(done(answer), answer.line)!;
-    expect(h.ends.map(e => e.x)).toEqual([404, 404]);
+    expect(h.ends.map(e => e.x)).toEqual([401, 401]);
     const two = start(pageOf([box(100, 100, 678, 600), box(726, 100, 1304, 600), box(100, 648, 678, 1200), box(726, 648, 1304, 1200)]));
     const ref = lineRef(two, 702, 900);
     const moved = changeLine(two, {line: ref, nudge: 'across', by: -1, together: []});
     expect(moved.together).toBe(true);
-    expect(Math.round(mid(done(moved), lineRef(moved.plan!, 698, 350)).x)).toBe(698);
+    expect(Math.round(mid(done(moved), lineRef(moved.plan!, 701, 350)).x)).toBe(701);
   });
 
-  it('the numbers and the place name follow the pen', () => {
+  it('the number follows the pen, for the point that is dragged', () => {
     const {plan, line} = upright();
     const held = heldLine(plan, line)!;
     const view = tools(held);
@@ -320,10 +312,10 @@ describe('the numbers show X and Y and move the whole line (TASK-0141)', () => {
     const at = (x: number) => ({nativeEvent: {pageX: x, pageY: 100, locationX: 28, locationY: 28}});
     act(() => grip.onResponderGrant(at(100)));
     act(() => grip.onResponderMove(at(100 + (755 - 400) / 2)));
-    // The gap below: X moves to it, and the row that cannot move names the place.
-    expect(rows(view).slice(0, 2)).toEqual(['X − 702 px +', 'gap below']);
+    // The gap below takes the line.
+    expect(rows(view)).toEqual(['Selected − 702 px +', 'Angle − 0° +']);
     act(() => penReadout.set(null));
-    expect(rows(view).slice(0, 2)).toEqual(['X − 400 px +', 'Y − 350 px +']);
+    expect(rows(view)).toEqual(['Selected − 400 px +', 'Angle − 0° +']);
     act(() => {
       tree.unmount();
       view.unmount();

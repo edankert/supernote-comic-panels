@@ -10,6 +10,7 @@
  * The fixture's last line holds the walls (TASK-0032): the cells left once thin and short template ink is taken out.
  * To write the fixture again after a deliberate change to the rule: UPDATE_INK_FIXTURE=1 npx jest __tests__/nativeTemplate.test.ts
  */
+import {firstDifference} from '../testing/bothWays';
 import fs from 'fs';
 import path from 'path';
 import {NativeModules} from 'react-native';
@@ -203,7 +204,7 @@ describe('the template read with the plugin\'s Android module', () => {
     const out = await readTemplateMap(PAGE);
     expect(out.note).toBeNull();
     expect(out.map).toEqual(expect.objectContaining({cols: JS_MAP.cols, rows: JS_MAP.rows, cell: CELL}));
-    expect(Array.from(out.map!.cells)).toEqual(Array.from(JS_MAP.cells));
+    expect(firstDifference(out.map!.cells, JS_MAP.cells)).toBeNull();
     // First the 4 px cells, then the pixels (TASK-0026), from the same picture.
     expect(inkMapFromPng.mock.calls).toEqual([
       [mockDevice.generated[0], CELL],
@@ -254,7 +255,7 @@ describe('the template read with the plugin\'s Android module', () => {
     expect(fetched).toEqual(['file://' + mockDevice.generated[0]]);
     expect(logs.some(l => l.includes('CPTIME panel: template unpack'))).toBe(true);
     expect(out.note).toBeNull();
-    expect(Array.from(out.map!.cells)).toEqual(Array.from(JS_MAP.cells));
+    expect(firstDifference(out.map!.cells, JS_MAP.cells)).toBeNull();
     // The JavaScript reads the pixels too, and makes the walls from them: thin template lines left out, then 4 px cells.
     expect(samePixels(out.pixels)).toBe(true);
     expect(logs.some(l => /^CPTIME template walls: JavaScript 120x100, \d+ ms$/.test(l))).toBe(true);
@@ -269,7 +270,7 @@ it('keeps the module\'s 4 px cells and logs why when its answer in pixels fails;
   const inkMapFromPng = jest.fn(async (p: string, cell: number) => (cell === 1 ? {...nativeAnswer(p, 1), bits: 'AAAA'} : nativeAnswer(p, cell)));
   modules[TEMPLATE_DECODER_MODULE] = {inkMapFromPng};
   const out = await readTemplateMap(PAGE);
-  expect(Array.from(out.map!.cells)).toEqual(Array.from(JS_MAP.cells));
+  expect(firstDifference(out.map!.cells, JS_MAP.cells)).toBeNull();
   expect(out.pixels).toBeNull();
   expect(fetched).toEqual([]);
   expect(logs.some(l => l.startsWith('CPTIME panel: native pixels unavailable: '))).toBe(true);
@@ -298,6 +299,20 @@ describe('the cache of ink maps by template md5', () => {
     expect(inkMapFromPng).not.toHaveBeenCalled();
     expect(second.timings?.cached).toBe(true);
     expect(second.map).toBe(first.map);
+  });
+
+  it('tells two built-in templates apart, which all have the md5 "0", and one on a page of another size (TASK-0215)', async () => {
+    modules[TEMPLATE_DECODER_MODULE] = {inkMapFromPng: async (p: string, cell: number) => nativeAnswer(p, cell)};
+    const reads = async (name: string, page = PAGE) => {
+      mockDevice.template = {name, md5: '0'};
+      const before = mockDevice.generated.length;
+      await readTemplateMap(page);
+      return mockDevice.generated.length - before;
+    };
+    expect(await reads('style_white_a5x2')).toBe(1);
+    expect(await reads('style_h_white_a5x2')).toBe(1);
+    expect(await reads('style_white_a5x2')).toBe(0);
+    expect(await reads('style_white_a5x2', {...PAGE, size: {width: HEIGHT, height: WIDTH}})).toBe(1);
   });
 
   it('reads a different template again', async () => {
@@ -342,7 +357,7 @@ describe('unpackInkBits (the answer of the native template decoder)', () => {
     for (let i = 0; i < cells.length; i += 3) {
       cells[i] = 1;
     }
-    expect(unpackInkBits(pack(cells), cols, rows, CELL).cells).toEqual(cells);
+    expect(firstDifference(unpackInkBits(pack(cells), cols, rows, CELL).cells, cells)).toBeNull();
   });
   it('fails clearly when the bits are too short', () => {
     expect(() => unpackInkBits('AAAA', 100, 100, CELL)).toThrow(/fewer cells/);

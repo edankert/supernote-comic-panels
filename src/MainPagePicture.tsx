@@ -1,7 +1,7 @@
 /**
  * The main page's picture of the page, fitted to its column and aligned to the top (TASK-0035). It shows the picture, or
  * the panel lines on white when there is no picture, what a plan paints white, the shade of the selected panels over that,
- * and whatever the caller draws over it: the page's edge, the dashed rectangle of the empty page, the planned lines and the clear counts. A tap gives the page
+ * and whatever the caller draws over it: the page's edge, its margins, the planned lines and the clear counts. A tap gives the page
  * point under the finger. The selected line lies on top with its grips, the only things over the picture that take a touch.
  * While a line is added, a layer over the picture takes the pen instead: a grey line shows at the pen at once, follows it, and
  * the lift hands its place on as a tap (TASK-0086).
@@ -11,13 +11,16 @@
  */
 
 import React, {useEffect, useRef, useState} from 'react';
-import {Image, Pressable, StyleSheet, View, type GestureResponderEvent} from 'react-native';
+import {Image, PixelRatio, Pressable, StyleSheet, View, type GestureResponderEvent, useWindowDimensions} from 'react-native';
 import {fitSize, viewToPage, type Point, type Rect, type Size} from './geometry';
+import type {LineGrip} from './edits';
 import {LineGrips, PenDashes, penPaints, type PenHandle} from './LineGrips';
+import {LineLabel, type LabelHandle} from './LineLabel';
 import {penReadout, type HeldTargets, type PenShown} from './lineAtPen';
 import {BLACK, LINE, WHITE} from './Look';
 import {LOG_PREFIX} from './plan';
-import type {LineAsk, WholeLine} from './requests';
+import type {HeldAsk} from './outlineHeld';
+import type {ShownHeld} from './pagePlan';
 
 export type MainPagePictureProps = {
   /** The page's size in page pixels; null while the page is read. */
@@ -35,9 +38,9 @@ export type MainPagePictureProps = {
    * The selected line, drawn dashed with its grips. `slants` is false when it can move but not slant, `snap` says whether Snap is on, and
    * `working` is true while the plan is worked out. `targets` are where Snap may put it while its middle grip is dragged.
    */
-  line?: {held: WholeLine; slants: boolean; snap: boolean; working: boolean; targets?: HeldTargets | null} | null;
+  line?: {held: ShownHeld; slants: boolean; snap: boolean; working: boolean; targets?: HeldTargets | null; marks?: boolean; point?: LineGrip; onPoint?: (grip: LineGrip) => void} | null;
   /** A grip of the selected line was let go. False when nothing will change. */
-  onLine?: (ask: LineAsk) => boolean | void;
+  onLine?: (ask: HeldAsk) => boolean | void;
   /**
    * A line is being added: `at` says where its grey line shows with the pen at a page point, worked out with no planning.
    * The pen's lift is then handed to `onTap`, and a lift outside the picture to `onPenAway`.
@@ -98,7 +101,7 @@ export function MainPagePicture(props: MainPagePictureProps): React.JSX.Element 
             </View>
           ) : null}
           {shades.map((r, i) => (
-            <View key={i} pointerEvents="none" style={[styles.shade, place(r)]} />
+            <View key={i} pointerEvents="none" style={[styles.shade, shadeAt(r, scale)]} />
           ))}
           {props.renderOver ? (
             <View pointerEvents="none" style={[styles.over, {width: shown.width, height: shown.height}]}>
@@ -117,7 +120,10 @@ export function MainPagePicture(props: MainPagePictureProps): React.JSX.Element 
               working={props.line.working}
               snap={props.line.snap}
               targets={props.line.targets}
-              onMoved={(grip, to) => (props.line ? props.onLine?.({line: props.line.held.ref, grip, to, snap: props.line.snap}) : false)}
+              marks={props.line.marks}
+              point={props.line.point}
+              onPoint={props.line.onPoint}
+              onMoved={(grip, to) => (props.line ? props.onLine?.({grip, to, snap: props.line.snap}) : false)}
             />
           ) : null}
         </Pressable>
@@ -164,15 +170,21 @@ function PenLayer(props: {
   onAway?: () => void;
 }): React.JSX.Element {
   const pen = useRef<PenHandle>(null);
+  const label = useRef<LabelHandle>(null);
   // The numbers of the pen's line stay while it is planned, and go once it is.
   useEffect(() => () => penReadout.set(null), []);
   useEffect(() => {
     if (!props.working && !down.current) {
       penReadout.set(null);
+      label.current?.show(null);
     }
   }, [props.working]);
-  /** Where the layer's top left corner lies on the screen, from the touch that started, and when it started. */
-  const down = useRef<{x: number; y: number; at: number; paints: number} | null>(null);
+  /**
+   * Where the layer's top left corner lies on the screen, from the touch that started, when it started, and how wide the
+   * window was: after a turn of the tablet the places of that touch are no places on the picture (TASK-0184).
+   */
+  const down = useRef<{x: number; y: number; at: number; paints: number; window: number} | null>(null);
+  const windowWidth = useWindowDimensions().width;
   const local = (e: GestureResponderEvent): Point | null => {
     const o = down.current;
     return o && {x: e.nativeEvent.pageX - o.x, y: e.nativeEvent.pageY - o.y};
@@ -184,6 +196,16 @@ function PenLayer(props: {
     pen.current?.follow(() => {
       const next = q ? at(pagePoint(q)) : null;
       penReadout.set(next?.numbers ?? null);
+      const numbers = next?.numbers;
+      if (q && numbers) {
+        // Beside the pen: on the line, level with the pen.
+        const p = pagePoint(q);
+        const [a] = numbers.ends;
+        const anchor = numbers.direction === 'sideBySide' ? {x: a.x, y: p.y} : {x: p.x, y: a.y};
+        label.current?.show({direction: numbers.direction, ends: numbers.ends, degrees: 0, grip: 'middle', anchor, black: next.black});
+      } else {
+        label.current?.show(null);
+      }
       return next;
     }, now);
   };
@@ -195,22 +217,29 @@ function PenLayer(props: {
       onMoveShouldSetResponder={() => true}
       onResponderTerminationRequest={() => false}
       onResponderGrant={e => {
-        down.current = {x: e.nativeEvent.pageX - e.nativeEvent.locationX, y: e.nativeEvent.pageY - e.nativeEvent.locationY, at: Date.now(), paints: penPaints()};
+        down.current = {x: e.nativeEvent.pageX - e.nativeEvent.locationX, y: e.nativeEvent.pageY - e.nativeEvent.locationY, at: Date.now(), paints: penPaints(), window: windowWidth};
         show({x: e.nativeEvent.locationX, y: e.nativeEvent.locationY}, true);
         // A scrolling list round the picture takes no touch from here on (TASK-0168).
         return true;
       }}
       onResponderMove={e => {
         const q = local(e);
-        show(q && inside(q) ? q : null, false);
+        show(q && inside(q) && down.current?.window === windowWidth ? q : null, false);
       }}
       onResponderRelease={e => {
         const q = local(e);
         const started = down.current;
         down.current = null;
+        if (started && started.window !== windowWidth) {
+          pen.current?.clear();
+          penReadout.set(null);
+          label.current?.show(null);
+          return;
+        }
         if (!q || !inside(q)) {
           pen.current?.clear();
           penReadout.set(null);
+          label.current?.show(null);
           props.onAway?.();
           return;
         }
@@ -225,10 +254,23 @@ function PenLayer(props: {
         down.current = null;
         pen.current?.clear();
         penReadout.set(null);
+        label.current?.show(null);
       }}>
       <PenDashes ref={pen} scale={props.scale} working={props.working} />
+      <LineLabel ref={label} page={props.page} scale={props.scale} />
     </View>
   );
+}
+
+/**
+ * Where a shade lies, with every edge on a pixel of the screen. A slanted panel is shaded by strips one above the other:
+ * two edges that are the same place then stay one, so no white line shows between them and no darker one where they would
+ * lie over each other, which a see-through grey shows (TASK-0207).
+ */
+function shadeAt(r: Rect, scale: number) {
+  const pixel = PixelRatio.get();
+  const snap = (v: number) => Math.round(v * scale * pixel) / pixel;
+  return {left: snap(r.left), top: snap(r.top), width: snap(r.right) - snap(r.left), height: snap(r.bottom) - snap(r.top)};
 }
 
 const styles = StyleSheet.create({

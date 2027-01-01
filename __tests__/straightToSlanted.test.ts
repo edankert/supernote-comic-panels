@@ -119,13 +119,11 @@ describe.each(CASES)('a straight %s line in the row or column %s', (d, _name, sl
   const end = facing(slanted);
   /** The other end of the slanted gap, one row or column away from the line: no place. */
   const farEnd = slanted === 0 ? START : START + LEAN;
-  const side = d === 'sideBySide' ? ['above', 'below'][slanted] : ['left', 'right'][slanted];
 
   it.each([-50, 40])('snaps a new line %i px off to the end of the slanted gap, at the pen as after the lift', off => {
     const plan = withSlant(d, slanted);
     const pen = lineAtPen(plan, [row(d, straight)], pt(d, end + off, alongMid(d, straight)), d, 48, true);
     expect(pen.snapped).toBe('gap');
-    expect(pen.name).toContain(side);
     expect(Math.abs(pen.at - end)).toBeLessThanOrEqual(2);
     const line = added(plan, d, straight, end + off);
     expect(line.snapped).toBe('gap');

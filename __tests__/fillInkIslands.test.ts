@@ -1,4 +1,5 @@
 import {emptyGrid, fillInkIslands, floodFill, type CellGrid} from '../src/pixels';
+import {firstDifference} from '../testing/bothWays';
 import {sortPage, toItem, type ClearPanel, type RawElement} from '../src/clear';
 
 /** A 400 x 400 page (100 x 100 cells of 4 px) with a wall box around cells 10..90. */
@@ -60,7 +61,7 @@ describe('fillInkIslands and what Clear sorts as inside', () => {
     ring(walls, 10, 40, 13, 43); // a ring that sits on the panel's left border
     const flooded = floodFill(walls, {col: 20, row: 20});
     const filled = fillInkIslands(flooded, walls);
-    expect(filled.cells).toEqual(flooded.cells);
+    expect(firstDifference(filled.cells, flooded.cells)).toBeNull();
   });
 
   it('a line of this plugin inside a filled pocket is counted as kept, not as an entry', () => {

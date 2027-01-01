@@ -1,10 +1,11 @@
 import {gapState, isOwnLayer, type PageItem} from '../src/drawWhite';
+import {firstDifference} from '../testing/bothWays';
 import type {ReadElement} from '../src/panels';
 import {emptyGrid} from '../src/pixels';
 import {everyOwnLine, isGapLine, ownWhiteMarks, userStraightLines, wallsForTicks, writeTag, WHITE_PEN} from '../src/plan';
 import {emptyPlan, whitePanels} from '../src/requests';
 import {goesInSave} from '../src/savePicture';
-import {comeBack, goesInPicture, pictureCopyPlan, type TemplateElement} from '../src/template';
+import {goesInPicture, pictureCopyPlan, type TemplateElement} from '../src/template';
 import {planGaps} from '../src/whiteGaps';
 import {SIZE, templatePage} from '../testing/templatePage';
 
@@ -37,8 +38,8 @@ describe('a white gap line is no wall, no border and no white mark (TASK-0121)',
     const black = read(line(BLACK));
     const without = wallsForTicks(null, size, [black], ticked, LAYERS);
     const withGap = wallsForTicks(null, size, [black, {...read(line(GAP)), order: 1, ref: 1}], ticked, LAYERS);
-    expect(withGap.cells).toEqual(without.cells);
-    expect(wallsForTicks(null, size, els, ticked, LAYERS).cells).toEqual(emptyGrid(size).cells);
+    expect(firstDifference(withGap.cells, without.cells)).toBeNull();
+    expect(firstDifference(wallsForTicks(null, size, els, ticked, LAYERS).cells, emptyGrid(size).cells)).toBeNull();
   });
 
   test('it is no white mark, no line of the user and no line Start again counts', () => {
@@ -48,10 +49,9 @@ describe('a white gap line is no wall, no border and no white mark (TASK-0121)',
     expect([...own.lines, ...(own.whites ?? []), ...(own.slanted ?? [])]).toEqual([]);
   });
 
-  test('with "Template" it is neither in the picture nor copied to the new page', () => {
+  test('with "Template" it is not in the picture', () => {
     const items = [line(GAP), line(BLACK)].map((el, i) => ({...el, numInPage: i})) as unknown as TemplateElement[];
     expect(items.map(el => goesInPicture(el, [1]))).toEqual([false, true]);
-    expect(comeBack(items, LAYERS.map(l => ({...l, isCurrentLayer: false, isVisible: true})), [1]).total).toBe(0);
     expect(pictureCopyPlan(items, [], [1]).deleteNums).toEqual([0]);
   });
 

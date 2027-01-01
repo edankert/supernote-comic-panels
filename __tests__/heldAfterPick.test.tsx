@@ -128,7 +128,7 @@ describe.each(CASES)('$name', c => {
     expect(piecesOf(now)).toHaveLength(c.pieces);
     expect(piecesOf(now).map(l => Math.round(across(c, heldMiddle(l))))).not.toEqual(before.middles);
     expect(piecesOf(now).map(l => Math.round(l.gap))).toEqual(before.gaps);
-    const turned = must(changeLine(p, {line: ref, together: [], nudge: 'angle', by: 1}));
+    const turned = must(changeLine(p, {line: ref, together: [], nudge: 'to', by: 1}));
     const slant = wholeLine(turned.plan, turned.line!, [])!;
     expect(piecesOf(slant)).toHaveLength(c.pieces);
     expect(piecesOf(slant).map(l => Math.round(l.gap))).toEqual(before.gaps);

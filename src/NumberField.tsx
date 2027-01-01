@@ -1,13 +1,14 @@
 /**
- * A number of pixels as Page set-up and the Gap rows show it (TASK-0162): −, the number with "px", and +. A tap on the number
- * opens the keyboard; what is typed counts when the keyboard is closed, on "done", when the field is left and when the page is
+ * A number of pixels as Page set-up and the Gap rows show it (TASK-0162): −, the number with "px", and +. The number is plain
+ * text, and a tap on it puts a text box there (TASK-0213, `TapToType.tsx`) and opens the keyboard; what is typed counts when the keyboard is closed, on "done", when the field is left and when the page is
  * left. It has no device calls.
  * @format
  */
 import React, {useEffect, useRef, useState} from 'react';
-import {Keyboard, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Pressable, StyleSheet, Text, View} from 'react-native';
 import {BLACK, LINE, OFF_OPACITY, TEXT_SIZE} from './Look';
 import {MIXED_LABEL, marginLabel} from './plan';
+import {TapToType, type TapToTypeHandle} from './TapToType';
 
 /** How high the row of one number is, and how wide its − and +. */
 export const FIELD_HEIGHT = 52;
@@ -55,7 +56,7 @@ export function NumberField(p: NumberFieldProps): React.JSX.Element {
   const draftRef = useRef<string | null>(null);
   /** True once the text was changed: a field that was only tapped counts for nothing (TASK-0164). */
   const changed = useRef(false);
-  const input = useRef<TextInput>(null);
+  const box = useRef<TapToTypeHandle>(null);
   const latest = useRef(p);
   latest.current = p;
   const keep = (text: string | null) => {
@@ -84,18 +85,14 @@ export function NumberField(p: NumberFieldProps): React.JSX.Element {
   }).current;
   useEffect(() => {
     fields.add(commit);
-    const hidden = Keyboard.addListener('keyboardDidHide', () => {
-      commit();
-      input.current?.blur?.();
-    });
     return () => {
-      hidden.remove();
       fields.delete(commit);
       commit();
     };
   }, [commit]);
 
   const number = typeof p.value === 'number' ? p.value : null;
+  const formatted = p.value === 'mixed' ? MIXED_LABEL : p.value === null ? '–' : marginLabel(p.value);
   const step = (by: 1 | -1, sign: string) => {
     const on = number !== null && (by < 0 ? number > p.min : number < p.max);
     return (
@@ -111,8 +108,8 @@ export function NumberField(p: NumberFieldProps): React.JSX.Element {
           changed.current = false;
           if (draftRef.current !== null) {
             keep(null);
-            input.current?.blur?.();
           }
+          box.current?.stop();
           (p.onStep ?? p.onNumber)(Math.min(p.max, Math.max(p.min, px + by)));
         }}>
         <Text style={numberStyles.sign}>{sign}</Text>
@@ -122,15 +119,15 @@ export function NumberField(p: NumberFieldProps): React.JSX.Element {
   return (
     <View style={styles.row}>
       {step(-1, '−')}
-      <TextInput
-        ref={input}
+      <TapToType
+        ref={box}
         accessibilityLabel={p.name}
         style={[numberStyles.value, styles.value]}
-        value={draft === null ? (p.value === 'mixed' ? MIXED_LABEL : p.value === null ? '–' : marginLabel(p.value)) : changed.current ? draft : String(number ?? '')}
+        value={draft === null ? formatted : changed.current ? draft : String(number ?? '')}
+        shown={formatted}
         keyboardType="number-pad"
-        returnKeyType="done"
-        selectTextOnFocus
-        onFocus={() => {
+        selectAll
+        onStart={() => {
           changed.current = false;
           keep(number === null ? '' : String(number));
         }}
@@ -138,8 +135,7 @@ export function NumberField(p: NumberFieldProps): React.JSX.Element {
           changed.current = true;
           keep(text);
         }}
-        onSubmitEditing={() => commit()}
-        onBlur={() => commit()}
+        onEnd={commit}
       />
       {step(1, '+')}
     </View>

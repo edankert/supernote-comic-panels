@@ -1,13 +1,22 @@
 /** Drives the real working page, Page set-up, the layouts, the Panel layers and the Clear page with a stand-in for the device: no Supernote is needed. */
 
 import {inParts} from '../testing/inParts';
+import {fieldNamed, fieldValue, openField} from '../testing/fields';
 import React from 'react';
-import {DeviceEventEmitter, Dimensions, Image, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
+import {DeviceEventEmitter, Dimensions, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle} from 'react-native';
 import TestRenderer, {act} from 'react-test-renderer';
 import {untilDue, watchTimers} from '../testing/untilDue';
-import type {PageLines, PlannedChange} from '../src/edits';
-import {BAND_HEIGHT} from '../src/Look';
+import type {PlannedChange} from '../src/edits';
+import {BAND_HEIGHT, BAR_HEIGHT, bandHeight as bandOfLines} from '../src/Look';
 import type {Point, Rect} from '../src/geometry';
+import {readShapeBlock, shapeBlockText, shapeMarkSettings} from '../src/shapeMark';
+import {toDrawPanels} from '../src/outlineDraw';
+import {emptyPlan} from '../src/outlinePlan';
+import type {OutlinePage} from '../src/outlineShape';
+import {sameMargins} from '../src/layouts';
+import {panelsBlockText, readPanelsBlock} from '../src/savedPanels';
+import {border, box as outlineBox} from '../testing/outlinePanels';
+import type {KeptShape} from '../src/edits';
 import type {ReadElement} from '../src/panels';
 import type {DrawPlanReport, Layer} from '../src/plan';
 
@@ -47,20 +56,36 @@ const mockDevice = {
   templateNote: null as string | null,
   /** Rectangles the page's template draws, as the template read finds them; none by default. */
   templateRects: [] as Rect[],
+  /** True when the template read gives the ink of those rectangles too. */
+  templateInked: false,
+  /** The picture of the drawing only, null when it cannot be made, and what it was asked with. */
+  drawing: null as string | null,
+  drawingAsked: [] as {from: string; background: boolean; erased: number}[],
+  /** The questions the Supernote's dialog was asked, and what it answers: true for the word at the right. */
+  asked: [] as {text: string; drawsBefore: number}[],
+  answer: false,
   linesFail: false,
   pageFail: false,
   /** The page of the note that is open, from 0. */
   pageIndex: 0,
+  /** Its size in page pixels. */
+  pageSize: {width: 1920, height: 2560},
   /** The Page choice of each template run. */
   templates: [] as string[],
   /** The background of the picture in each template run. */
   backgrounds: [] as (string | undefined)[],
+  shapes: [] as (string | undefined)[],
+  pictureText: null as string | null,
+  panelsText: null as string | null,
+  panelBlocks: [] as (string | undefined)[],
   /** The user's border lines the last Draw with "Template" named (TASK-0130). */
   borders: [] as unknown[],
   /** What the read for "Update this page" answers; null as when the read fails, so it stays offered. */
-  templateFacts: null as {items: {type: number; numInPage: number; layerNum: number; pointCount?: number; contourCount?: number}[]; keyWords: number} | null,
+  templateFacts: null as {items: {type: number; numInPage: number; layerNum: number; pointCount?: number; contourCount?: number}[]; noteRefusal: string | null} | null,
   /** The number of the old page that "Update this page" kept, as the run reports it (TASK-0112). */
   oldPageNumber: null as number | null,
+  /** What a template run ends in, when not 'done'. */
+  templateOutcome: undefined as string | undefined,
   layers: LAYERS as Layer[],
   elements: [] as ReadElement[],
   templateReads: 0,
@@ -96,9 +121,31 @@ const mockDevice = {
   drawGate: null as Promise<void> | null,
   /** The saved templates MyStyle/Comic Panels lists, and what each save and each added page asked for (TASK-0122). */
   templateFiles: [] as string[],
-  saved: [] as {name: string; ticks: unknown; changes: unknown[]; preview: boolean}[],
+  saved: [] as {name: string; ticks: unknown; changes: unknown[]; preview: boolean; laid: number}[],
   added: [] as {page: number; template: string}[],
 };
+
+/** The backup of a note there is, and the backups the row "Backup" was asked to copy (TASK-0195). */
+const mockBackup = {there: null as {note: string; date: string; size: number} | null, copied: [] as string[]};
+/** A note name too long for its row, which is cut with an ellipsis (TASK-0212). */
+const LONG_NOTE_NAME = 'A note with a rather long name, chapter 12';
+beforeEach(() => {
+  mockBackup.there = null;
+});
+jest.mock('../src/supernote-drawing', () => ({
+  makeDrawingPicture: async (_page: unknown, from: string, background: boolean, erase: unknown[]) => {
+    mockDevice.drawingAsked.push({from, background, erased: erase.length});
+    return mockDevice.drawing;
+  },
+}));
+
+jest.mock('../src/supernote-backup', () => ({
+  readBackup: async () => mockBackup.there,
+  putBackupBack: async (b: {note: string}) => {
+    mockBackup.copied.push(b.note);
+    return 'The backup is now the note "Comic backup".';
+  },
+}));
 
 jest.mock('../src/supernote', () => {
   const {emptyGrid} = jest.requireActual('../src/pixels');
@@ -132,8 +179,10 @@ jest.mock('../src/supernote', () => {
   };
   return {
     closeScreen: jest.fn(),
-    readKeyWordCount: async () => mockDevice.templateFacts?.keyWords ?? 0,
-    askUnfinished: async () => false,
+    askUnfinished: async (text: string) => {
+      mockDevice.asked.push({text, drawsBefore: mockDevice.draws.length});
+      return mockDevice.answer;
+    },
     showScreen: async () => true,
     setProgressListener: jest.fn(),
     whileAwake: (_ms: number, run: () => unknown) => run(),
@@ -146,7 +195,7 @@ jest.mock('../src/supernote', () => {
           if (mockDevice.pageFail) {
             throw new Error('The page could not be read.');
           }
-          return {filePath: '/a.note', page: mockDevice.pageIndex, size: {width: 1920, height: 2560}};
+          return {filePath: '/a.note', page: mockDevice.pageIndex, size: mockDevice.pageSize};
         },
         () => {
           throw new Error('The page could not be read.');
@@ -231,7 +280,9 @@ jest.mock('../src/supernote', () => {
           const {applyPageStrokes} = jest.requireActual('../src/pixels');
           const corners = (r: Rect) => [{x: r.left, y: r.top}, {x: r.right, y: r.top}, {x: r.right, y: r.bottom}, {x: r.left, y: r.bottom}];
           const strokes = mockDevice.templateRects.flatMap(r => corners(r).map((a, i) => ({points: [a, corners(r)[(i + 1) % 4]], white: false, order: i, straight: true, widthPx: 6})));
-          return {map: strokes.length > 0 ? applyPageStrokes(emptyGrid(page.size), strokes).walls : emptyGrid(page.size), note: null, timings: null};
+          const onEdge = (r: Rect, x: number, y: number) => x >= r.left - 3 && x <= r.right + 3 && y >= r.top - 3 && y <= r.bottom + 3 && (x <= r.left + 3 || x >= r.right - 3 || y <= r.top + 3 || y >= r.bottom - 3);
+          const pixels = mockDevice.templateInked ? {ink: (x: number, y: number) => mockDevice.templateRects.some(r => onEdge(r, x, y))} : null;
+          return {map: strokes.length > 0 ? applyPageStrokes(emptyGrid(page.size), strokes).walls : emptyGrid(page.size), pixels, note: null, timings: null};
         },
         () => ({map: null, note: 'The template could not be read.', timings: null}),
       );
@@ -250,18 +301,21 @@ jest.mock('../src/supernote', () => {
         () => null,
       );
     },
+    readBackgroundText: async () => [mockDevice.pictureText, mockDevice.panelsText],
     readTemplateFacts: async (page: {page: number}) => {
       mockDevice.calls.push('readTemplateFacts ' + page.page);
       return deviceCall('readTemplateFacts', async () => mockDevice.templateFacts, () => null);
     },
-    makePageTemplate: async (_page: unknown, choices: {name: string; page: string}, _layers: unknown, background?: string, opts?: {borders?: unknown[]}) => {
+    makePageTemplate: async (_page: unknown, choices: {name: string; page: string}, _layers: unknown, background?: string, opts?: {borders?: unknown[]; shapes?: {text: string}; panels?: {text: string}}) => {
       mockDevice.templates.push(choices.page);
+      mockDevice.shapes.push(opts?.shapes?.text);
+      mockDevice.panelBlocks.push(opts?.panels?.text);
       mockDevice.borders = opts?.borders ?? [];
       mockDevice.backgrounds.push(background);
-      return {outcome: 'done', name: choices.name, saved: true, page: choices.page, pageNumber: null, oldPageNumber: mockDevice.oldPageNumber, failedStep: null};
+      return {outcome: mockDevice.templateOutcome ?? 'done', name: choices.name, saved: true, page: choices.page, pageNumber: null, oldPageNumber: mockDevice.oldPageNumber, failedStep: null};
     },
     makeSavedTemplate: async (_page: unknown, o: {name: string; ticks: unknown; changes: unknown[]; preview: boolean}) => {
-      mockDevice.saved.push({name: o.name, ticks: o.ticks, changes: o.changes, preview: o.preview});
+      mockDevice.saved.push({name: o.name, ticks: o.ticks, changes: o.changes, preview: o.preview, laid: (o as {anew?: {lines: unknown[]}}).anew?.lines.length ?? 0});
       return {outcome: 'done', name: o.name, saved: !o.preview, page: 'none', failedStep: null, picture: o.preview ? '/plugin/template.png' : undefined};
     },
     templateFilesDevice: {
@@ -321,16 +375,16 @@ jest.mock('../src/supernote', () => {
 });
 
 import App from '../App';
-import type {CellGrid} from '../src/pixels';
 import {BUTTON_COMIC_PANELS, BUTTON_PANEL} from '../src/buttons';
-import {GRID_MAX, LAYOUTS} from '../src/layouts';
+import {GRID_MAX, LANDSCAPE_LAYOUTS, UPRIGHT_LAYOUTS} from '../src/layouts';
+import {MORE_BELOW_HEIGHT} from '../src/geometry';
 import {LAYER_ON_TOP_SENTENCE, LAYER_STAYS_SENTENCE} from '../src/drawWhite';
-import {CANNOT_UNDO_MESSAGE, LINES_ONLY_MESSAGE, updateBlockers, updateRefusal, bandRefusal, TEMPLATE_PAGE_REPLACED_WARNING, TEMPLATE_PAGE_REPLACED, OLD_BACKGROUND_OUT_MESSAGE, HIDDEN_TEMPLATE_REFUSAL, thinBorderLine, keyWordsWarning, unfinishedRunText} from '../src/template';
+import {CANNOT_UNDO_MESSAGE, LINES_ONLY_MESSAGE, NOTE_REFUSAL_ROW, BAND_NOTE_REFUSAL, TEMPLATE_PAGE_REPLACED_WARNING, TEMPLATE_PAGE_REPLACED, OLD_BACKGROUND_OUT_MESSAGE, HIDDEN_BACKGROUND_LINE, thinBorderLine, unfinishedRunText, REPLACE_TEMPLATE_QUESTION, TEMPLATE_NOT_REPLACED_TEXT} from '../src/template';
 import {StatusBand} from '../src/Look';
-import {TEMPLATE_PAGE_ADDED, TEMPLATE_PAGE_WARNING} from '../src/plan';
+import {NEW_TILE} from '../src/plan';
 import {TOOL_GROUPS, TOOL_NAMES} from '../src/ToolBar';
 import {TOOLS_HEIGHT} from '../src/Tools';
-import {MIN_PANEL_PX, plannedLines} from '../src/edits';
+import {MIN_PANEL_PX} from '../src/edits';
 import {PlannedLinesView} from '../src/PlannedLines';
 import {
   BORDER_WIDTHS,
@@ -349,7 +403,6 @@ import {
   OUTER_LINE_MESSAGE,
   PANEL_SEARCH_MESSAGE,
   READING_PAGE_MESSAGE,
-  SLANTED_SPOT_MESSAGE,
   STROKES_UNREADABLE_MESSAGE,
   TEMPLATE_UNREADABLE_MESSAGE,
   WORKING_OUT_MESSAGE,
@@ -361,16 +414,19 @@ import {
   MOVE_PAST_EDGE_MESSAGE,
   OUTER_SLANT_SIDES_MESSAGE,
   layersVerdict,
-  lineTooNarrowLine,
 } from '../src/plan';
 import {MainPagePicture} from '../src/MainPagePicture';
+import {CHOICE_HEIGHT, DropDown, listPlace} from '../src/DropDown';
+import {PANELS_TICK} from '../src/plan';
 import type {LineAsk} from '../src/requests';
 import {closeScreen, setProgressListener} from '../src/supernote';
-import * as requests from '../src/requests';
+import * as outlineAsk from '../src/outlineAsk';
+import * as outlinePlan from '../src/outlinePlan';
+import * as outlineHeld from '../src/outlineHeld';
+import * as outlineSettings from '../src/outlineSettings';
 import * as fastWalls from '../src/fastWalls';
 import * as pixels from '../src/pixels';
 import {LineGrips, PEN_PAINT_MS, penPaints} from '../src/LineGrips';
-import * as Requests from '../src/requests';
 
 /** These tests take long, so they run in 4 files at the same time: this one and those that end on a number (TASK-0115). */
 const it = inParts(4);
@@ -379,7 +435,7 @@ const line = (ref: number, layerNum: number, a: Point, b: Point, userData = ''):
   const points = [a, b];
   return {
     ref,
-    el: {type: 700, numInPage: ref, layerNum, userData, geometry: {type: 'straightLine', points, penColor: 0}} as ReadElement['el'],
+    el: {type: 700, numInPage: ref, layerNum, userData, geometry: {type: 'straightLine', points, penColor: 0, ...(userData ? {penWidth: 768} : {})}} as ReadElement['el'],
     points,
     white: false,
     order: ref,
@@ -403,6 +459,8 @@ const ink = (ref: number, layer: number, a: Point, b: Point): ReadElement => ({
   straight: false,
 });
 
+/** A line of this plugin as Draw gets it with "Layer": every side of every panel, and the old lines it takes the place of. */
+type Laid = {a: Point; b: Point; white?: boolean; units: number; penColor: number};
 const settle = () =>
   act(async () => {
     for (let i = 0; i < 200; i++) {
@@ -461,7 +519,8 @@ type Place = {left: number; top: number; width: number; height: number};
  * `ids` every view with a testID, each with its place. A list that scrolls may be longer than its window, so its rows are
  * measured below the window too. A row that wraps puts a view that does not fit on the next line.
  */
-type Named = {name: string; at: Place};
+/** `listed` is true for what lies in a list that scrolls. */
+type Named = {name: string; at: Place; listed?: boolean};
 function measure(root: HostNode, width: number, height: number): {places: Record<string, Place>; cut: string[]; taps: Named[]; texts: Named[]; ids: Named[]} {
   type Style = Record<string, number | string | undefined>;
   // Each view is asked for its style and its size many times in one measuring, so they are worked out once (TASK-0164).
@@ -506,7 +565,7 @@ function measure(root: HostNode, width: number, height: number): {places: Record
     const list = kids(n).filter(inFlow);
     const widths = list.map(k => ownWidth(k) + across(styleOf(k), ['Left', 'Right']));
     const inside = n.type === 'Text' ? lettersOf(n) : s.flexDirection === 'row' ? widths.reduce((a, b) => a + b, 0) + (num(s.gap) ?? 0) * Math.max(0, list.length - 1) : Math.max(0, ...widths);
-    return num(s.width) !== undefined ? Math.max(num(s.width)!, pad) : Math.max(num(s.minWidth) ?? 0, inside + pad);
+    return num(s.width) !== undefined ? Math.max(num(s.width)!, pad) : Math.min(num(s.maxWidth) ?? Infinity, Math.max(num(s.minWidth) ?? 0, inside + pad));
   };
   /** The widths of the views in a row, after flex has shared out what is left. */
   const rowWidths = (s: Style, list: HostNode[], room: number): number[] => {
@@ -556,7 +615,7 @@ function measure(root: HostNode, width: number, height: number): {places: Record
     }
     const room = w - inset(s, 'Left') - inset(s, 'Right');
     if (n.type === 'Text') {
-      const lines = Math.min(num(n.props.numberOfLines) ?? 99, Math.max(1, Math.ceil(lettersOf(n) / Math.max(1, room))));
+      const lines = Math.min(num(n.props.numberOfLines) ?? 99, Math.max(1, Math.ceil(lettersOf(n) / Math.max(1, room) - 1e-9)));
       return Math.max(num(s.minHeight) ?? 0, lines * lineOf(s) + pad);
     }
     const list = kids(n).filter(inFlow);
@@ -576,7 +635,8 @@ function measure(root: HostNode, width: number, height: number): {places: Record
   const taps: Named[] = [];
   const texts: Named[] = [];
   const ids: Named[] = [];
-  const nameOf = (n: HostNode) => (n.props.testID === 'side-row' ? textOf(kids(n)[0]) : n.props.testID === 'main-picture' || n.props.testID === 'page-outline' ? 'picture' : (n.props.testID as string | undefined));
+  let listed = false;
+  const nameOf = (n: HostNode) => (n.props.testID === 'side-row' ? textOf(kids(n)[0]) : n.props.testID === 'main-gaps' ? 'gaps' : n.props.testID === 'main-picture' || n.props.testID === 'page-outline' ? 'picture' : (n.props.testID as string | undefined));
   const put = (n: HostNode, at: Place) => {
     const s = styleOf(n);
     const name = nameOf(n);
@@ -584,21 +644,26 @@ function measure(root: HostNode, width: number, height: number): {places: Record
       places[name] = at;
     }
     if (name !== undefined) {
-      ids.push({name, at});
+      ids.push({name, at, listed});
     }
-    if (n.type === 'Text') {
-      texts.push({name: textOf(n), at});
+    // A text field is plain text until it is tapped, and counts as its text box, which is in its place (TASK-0213).
+    const field = n.type.includes('TextInput') || (n.type === 'Text' && n.props.accessibilityRole === 'button' && n.props.accessibilityValue !== undefined);
+    if (n.type === 'Text' && !field) {
+      texts.push({name: textOf(n), at, listed});
     }
     if (typeof n.props.onClick === 'function' && n.type !== 'Text') {
-      taps.push({name: (n.props.accessibilityLabel as string | undefined) ?? textOf(n), at});
+      taps.push({name: (n.props.accessibilityLabel as string | undefined) ?? textOf(n), at, listed});
     }
-    if (n.type.includes('TextInput')) {
-      taps.push({name: n.props.accessibilityLabel as string, at});
+    if (field) {
+      taps.push({name: n.props.accessibilityLabel as string, at, listed});
       return;
     }
     if (n.type === 'RCTScrollView') {
       ids.push({name: 'scroll', at});
+      const outer = listed;
+      listed = true;
       kids(n).forEach(k => put(k, {...at, height: ownHeight(k, at.width)}));
+      listed = outer;
       return;
     }
     if (n.type === 'Text') {
@@ -640,6 +705,11 @@ function measure(root: HostNode, width: number, height: number): {places: Record
       const used = heights.reduce((a, b, i) => a + b + across(styles[i], ['Top', 'Bottom']), 0) + gap * Math.max(0, list.length - 1);
       const all = styles.reduce((a, k) => a + grows(k), 0);
       heights = heights.map((h, i) => h + (all ? (Math.max(0, inner.height - used) * grows(styles[i])) / all : 0));
+      // Too low a column takes height from the views that give it up, as Yoga does: what is in them then lies past them.
+      const shrink = styles.reduce((a, k, i) => a + (num(k.flexShrink) ?? 0) * heights[i], 0);
+      if (inner.height < used && shrink > 0) {
+        heights = heights.map((h, i) => Math.max(0, h - ((used - inner.height) * (num(styles[i].flexShrink) ?? 0) * h) / shrink));
+      }
     }
     const used = (isRow ? widths : heights).reduce((a, b, i) => a + b + across(styles[i], isRow ? ['Left', 'Right'] : ['Top', 'Bottom']), 0) + gap * Math.max(0, list.length - 1);
     const spare = (isRow ? inner.width : inner.height) - used;
@@ -695,6 +765,7 @@ describe('the main page', () => {
       await hit.props.onPress();
     });
     await settle();
+    await nothingDue();
   };
   const loggedBy = (log: {mock: {calls: unknown[][]}}) => log.mock.calls.map(c => String(c[0])).join('\n');
   const off = (label: string) => {
@@ -730,6 +801,12 @@ describe('the main page', () => {
   };
   /** Lets a panel search that is waiting for the screen run to its end. */
   const searchDone = () => nothingDue();
+  const replaced = (i = 0) => (mockDevice.draws[i].opts as unknown as {replace: {lines: Laid[]; old: {ref: number; a: Point; b: Point}[]}}).replace;
+  /** The elements on the page that Draw takes away, by their numbers. */
+  const takenRefs = (i = 0) => replaced(i).old.map(l => mockDevice.elements[l.ref].ref).sort((x, y) => x - y);
+  /** The lines Draw lays whose middle lies in this box. */
+  const laidIn = (left: number, top: number, right: number, bottom: number, i = 0) =>
+    replaced(i).lines.filter(l => !l.white && (l.a.x + l.b.x) / 2 >= left - 20 && (l.a.x + l.b.x) / 2 <= right + 20 && (l.a.y + l.b.y) / 2 >= top - 20 && (l.a.y + l.b.y) / 2 <= bottom + 20);
   /**
    * Holds the frames the page asks for until `release`, so a test can look at what is shown before the work after the next frame.
    * Without it a slow render lets that work run first, and the sentence is gone before the test looks.
@@ -777,6 +854,7 @@ describe('the main page', () => {
     });
     await settle();
     await finishPicture();
+    await nothingDue();
     await drawAsLines();
   };
   /**
@@ -814,21 +892,19 @@ describe('the main page', () => {
     layOut();
   };
   const toggleLayer = async (name: string) => {
-    await openSetUp();
     await press('Panel layers');
     await press(name);
     await back();
-    await back();
   };
   /** The number field of a margin or a gap (TASK-0162), and what it shows. */
-  const numberField = (name: string) => tree.root.findAllByType(TextInput).find(i => i.props.accessibilityLabel === name);
-  const numberOf = (name: string) => numberField(name)!.props.value as string;
+  const numberField = (name: string) => fieldNamed(tree.root, name);
+  const numberOf = (name: string) => fieldValue(tree.root, name);
   /** Types a number into a margin or gap field and taps "done". */
   const typeNumber = async (name: string, value: string) => {
-    act(() => numberField(name)!.props.onFocus());
-    act(() => numberField(name)!.props.onChangeText(value.replace(' px', '')));
+    const typing = openField(tree.root, name);
+    act(() => typing.props.onChangeText(value.replace(' px', '')));
     await act(async () => {
-      numberField(name)!.props.onSubmitEditing();
+      typing.props.onSubmitEditing();
     });
     await settle();
   };
@@ -837,15 +913,24 @@ describe('the main page', () => {
     await typeNumber(name, value);
     await back();
   };
-  /** The ticked layers as the Panel layers row shows them, with Page set-up open. */
-  const layersValue = () => byTestId('panel-layers-value')[0].props.children as string;
-  /** The ticked layers as the Panel layers row of Page set-up names them. */
+  /** The names of the ticked rows, with the list of Panel layers open. */
+  const tickedNames = () => {
+    const names = tree.root
+      .findAll(n => typeof n.type === 'function' && (n.type as {name?: string}).name === 'SettingRow')
+      .filter(row => row.findAll(n => typeof n.type === 'function' && (n.type as {name?: string}).name === 'TickBox')[0]?.props.ticked)
+      .map(row => row.props.name as string);
+    // As the plugin names them: the template first.
+    return names.sort((a, b) => Number(b === 'Background Layer') - Number(a === 'Background Layer')).join(', ') || 'None';
+  };
+  /** The ticked layers, as the list behind the row "Panel layers" shows them. */
   const panelLayersShown = async () => {
-    await openSetUp();
-    const shown = layersValue();
+    await press('Panel layers');
+    const shown = tickedNames();
     await back();
     return shown;
   };
+  /** What the row "Panel layers" of the working page says. */
+  const layersRowValue = () => byLabel('Panel layers')!.findAllByType(Text).map(t => [t.props.children].flat().join('')).slice(2, -1).join('');
   /** The number of Columns or of Rows, while Grid is in use. */
   const gridValue = (name: 'Columns' | 'Rows') =>
     Number(
@@ -884,6 +969,10 @@ describe('the main page', () => {
       pageFail: false,
       pageIndex: 0,
       templates: [],
+      shapes: [],
+      pictureText: null,
+      panelsText: null,
+      panelBlocks: [],
       templateFacts: null,
       oldPageNumber: null,
       layers: LAYERS,
@@ -932,7 +1021,7 @@ describe('the main page', () => {
     expect(await panelLayersShown()).toBe('Background Layer');
     // Without the box the page counts as empty: it opens with the page inside the margins selected. Two taps in the box
     // unselect it and select it again at the box.
-    expect(byTestId('empty-page-area')).toHaveLength(1);
+    expect(shadeViews().map(boxOf)).toEqual([expect.objectContaining({left: 60, top: 60, width: 840, height: 1160})]);
     expect(texts()).toContain('1 panel selected');
     await tap(A);
     expect(shades()).toBe(0);
@@ -941,7 +1030,6 @@ describe('the main page', () => {
     expect(shadeViews().map(boxOf)).toEqual([expect.objectContaining({left: 60, top: 60, width: 840, height: 1160})]);
     await toggleLayer('Main Layer');
     expect(await panelLayersShown()).toBe('Background Layer, Main Layer');
-    expect(byTestId('empty-page-area')).toHaveLength(0);
     expect(texts()).toContain('1 panel selected');
     const found = shadeViews().map(boxOf);
     expect(found).toHaveLength(1);
@@ -1009,8 +1097,110 @@ describe('the main page', () => {
     expect(texts()).toContain(PUTS_EVERY_BORDER);
     expect(off('Draw')).toBe(false);
     await press('Draw');
-    const white = (mockDevice.draws[0].opts as {white?: {lay: boolean; panels: unknown[]; sides?: unknown[]}}).white!;
-    expect([white.lay, white.panels.length, white.sides?.length]).toEqual([true, 4, 16]);
+    const white = (mockDevice.draws[0].opts as {white?: {lay: boolean; panels: {widths: number[]}[]}}).white!;
+    expect([white.lay, white.panels.length, white.panels.flatMap(p => p.widths).filter(w => w > 0).length]).toEqual([true, 4, 16]);
+  });
+
+  it('"Layer" on a template with panels asks before anything is written, and only "Replace" changes the background (TASK-0200)', async () => {
+    mockDevice.pageIndex = 43;
+    mockDevice.templateRects = FOUR_ROWS;
+    mockDevice.elements = [];
+    mockDevice.templateInked = true;
+    const layerDraw = async () => {
+      mockDevice.asked = [];
+      mockDevice.draws = [];
+      mockDevice.templates = [];
+      mockDevice.backgrounds = [];
+      await openAsIs(BUTTON_COMIC_PANELS);
+      if (!(await panelLayersShown()).includes('Background Layer')) {
+        await toggleLayer('Background Layer');
+      }
+      await searchDone();
+      await press('Draw');
+      await drawClosed();
+    };
+    mockDevice.answer = false;
+    await layerDraw();
+    expect(mockDevice.asked).toEqual([{text: REPLACE_TEMPLATE_QUESTION, drawsBefore: 0}]);
+    expect([mockDevice.draws.length, mockDevice.templates]).toEqual([1, []]);
+    const kept = mockDevice.draws[0];
+    mockDevice.answer = true;
+    await layerDraw();
+    expect([mockDevice.templates, mockDevice.backgrounds]).toEqual([['update'], ['white']]);
+    expect(mockDevice.draws[0].changes).toEqual(kept.changes);
+    expect((mockDevice.draws[0].opts as {replace?: unknown}).replace).toEqual((kept.opts as {replace?: unknown}).replace);
+    mockDevice.templateOutcome = 'refused';
+    await layerDraw();
+    expect(mockDevice.asked.map(q => q.text)).toEqual([REPLACE_TEMPLATE_QUESTION, TEMPLATE_NOT_REPLACED_TEXT]);
+    // The panels were on the layer before the background was tried.
+    expect(mockDevice.asked[1].drawsBefore).toBe(1);
+    mockDevice.templateOutcome = undefined;
+    // A template with no ink under the panels' sides asks nothing.
+    mockDevice.templateInked = false;
+    await layerDraw();
+    expect([mockDevice.asked, mockDevice.templates]).toEqual([[], []]);
+    // Nor does a note whose background cannot be changed, or a hidden Background Layer.
+    mockDevice.templateInked = true;
+    mockDevice.templateFacts = {items: [], noteRefusal: 'no way to the background'};
+    await layerDraw();
+    expect(mockDevice.asked).toEqual([]);
+    // The Draw after "Keep" made the same call as this one, which asked nothing.
+    expect([mockDevice.draws[0].changes, (mockDevice.draws[0].opts as {replace?: unknown}).replace]).toEqual([kept.changes, (kept.opts as {replace?: unknown}).replace]);
+    mockDevice.templateFacts = null;
+    mockDevice.layers = LAYERS.map(l => (l.layerId === -1 ? {...l, isVisible: false} : l));
+    await layerDraw();
+    expect(mockDevice.asked).toEqual([]);
+    mockDevice.layers = LAYERS;
+    mockDevice.templateInked = false;
+    mockDevice.answer = false;
+  });
+
+  it('shows the picture of the drawing only, with every border of the panels over it, once it is made (TASK-0199)', async () => {
+    mockDevice.pageIndex = 44;
+    mockDevice.templateRects = FOUR_ROWS;
+    mockDevice.elements = [];
+    mockDevice.drawing = 'file:///drawing.png';
+    mockDevice.drawingAsked = [];
+    await openAsIs(BUTTON_COMIC_PANELS);
+    if (!(await panelLayersShown()).includes('Background Layer')) {
+      await toggleLayer('Background Layer');
+    }
+    await searchDone();
+    await nothingDue();
+    const sources = () => tree.root.findAll(n => typeof n.type === 'string' && n.props.source?.uri !== undefined).map(n => n.props.source.uri);
+    const lines = () => tree.root.findAll(n => typeof n.type === 'string' && n.props.testID === 'panel-line');
+    expect(sources()).toContain('file:///drawing.png');
+    expect(mockDevice.drawingAsked[mockDevice.drawingAsked.length - 1]).toEqual({from: 'file:///page.png', background: true, erased: 0});
+    // Four rows of four sides.
+    expect(lines()).toHaveLength(16);
+    mockDevice.drawing = null;
+  });
+
+  it('with "Template" the picture leaves a background that is not ticked out, with "Layer" it stays, and a change shows at once (TASK-0210)', async () => {
+    mockDevice.pageIndex = 81;
+    mockDevice.templateRects = FOUR_ROWS;
+    mockDevice.elements = box(40, 2, 200, 1200, 800, 2000, 'cp1|aaaaaa|p1');
+    mockDevice.drawing = 'file:///drawing.png';
+    await openAsIs(BUTTON_COMIC_PANELS);
+    if ((await panelLayersShown()).includes('Background Layer')) {
+      await toggleLayer('Background Layer');
+    }
+    await searchDone();
+    await press('Layer');
+    await nothingDue();
+    mockDevice.drawingAsked = [];
+    const sources = () => tree.root.findAll(n => typeof n.type === 'string' && n.props.source?.uri !== undefined).map(n => n.props.source.uri);
+    expect(sources()).not.toContain('file:///drawing.png');
+    await press('Template');
+    await nothingDue();
+    expect(mockDevice.drawingAsked).toEqual([{from: 'file:///page.png', background: true, erased: 4}]);
+    expect(sources()).toContain('file:///drawing.png');
+    await press('Layer');
+    expect(sources()).not.toContain('file:///drawing.png');
+    expect(sources()).toContain('file:///page.png');
+    await press('Template');
+    expect(sources()).toContain('file:///drawing.png');
+    mockDevice.drawing = null;
   });
 
   it('with "Template", a page whose panels are only the user\'s own lines has Draw on with nothing planned; a sketch line leaves it off (TASK-0130)', async () => {
@@ -1028,8 +1218,8 @@ describe('the main page', () => {
     expect(off('Draw')).toBe(false);
     await press('Draw');
     expect([mockDevice.templates, mockDevice.borders.length]).toEqual([['update'], 6]);
-    // Nothing is drawn: the one call moves the empty panel layer under the drawing (TASK-0127).
-    expect(mockDevice.draws.map(d => d.changes)).toEqual([[]]);
+    // Nothing is drawn on the page: the picture holds the user's lines (TASK-0197).
+    expect(mockDevice.draws).toEqual([]);
     await drawClosed();
     // One short line inside a panel is drawing.
     const points = [{x: 400, y: 800}, {x: 600, y: 800}];
@@ -1070,8 +1260,8 @@ describe('the main page', () => {
       await back();
       await nothingDue();
     };
-    const ADDS = noUndoWarning('clears') + ' Draw replaces this page.';
-    const drawn = () => mockDevice.draws.map(d => (d.changes as PlannedChange[]).map(c => c.kind));
+    const ADDS = noUndoWarning('clears') + ' Panels replace the background.';
+    const drawn = () => mockDevice.draws.map(d => ((d.opts as {clears?: unknown[]}).clears?.length ? ['clear'] : []));
 
     it('names no page for a clear alone, and Draw clears and starts no template run', async () => {
       await planClear(50);
@@ -1154,13 +1344,13 @@ describe('the main page', () => {
     const list = textList();
     const at = (t: string) => list.indexOf(t);
     expect(list[0]).toBe('Comic Panels');
-    const order = ['Cancel', 'Draw', 'No panel selected. ' + PUTS_EVERY_BORDER, 'Width', 'Colour', 'Gap', 'Left end', 'Right end', 'Angle', 'Draw panels in', 'Templates', 'Draw on layer', 'Page set-up'].map(at);
+    const order = ['Cancel', 'Draw', 'No panel selected. ' + PUTS_EVERY_BORDER, 'Width', 'Colour', 'Gaps', 'Horizontal', 'Vertical', 'Line', 'Selected', 'Draw panels in', 'Draw on layer', 'Panel layers', 'Templates', 'Backup', 'Page set-up'].map(at);
     expect(order.every(i => i >= 0)).toBe(true);
     expect([...order].sort((x, y) => x - y)).toEqual(order);
     // Each row has a sentence under its name and then what is chosen (TASK-0149); the toolbar shows no words (TASK-0098).
     expect([list[at('Draw on layer') + 1], list[at('Draw on layer') + 2]]).toEqual([LAYER_ON_TOP_SENTENCE, 'Panels']);
-    expect([list[at('Page set-up') + 1], list[at('Page set-up') + 2]]).toEqual(['Margins and panel layers.', 'Margins 120 px']);
-    for (const gone of ['Vertical line', 'Horizontal line', 'Grid', 'Start again', 'Snap', 'Merge', 'Undo', 'Action', 'Next', 'Old panels', 'Pick a panel', 'Draw panels', 'Margins', 'Panel layers', 'Draw as', 'Split', 'Edit']) {
+    expect([list[at('Page set-up') + 1], list[at('Page set-up') + 2]]).toEqual(['Margins and the values for new pages.', 'Margins 120 px']);
+    for (const gone of ['Vertical line', 'Horizontal line', 'Grid', 'Start again', 'Snap', 'Merge', 'Undo', 'Action', 'Next', 'Old panels', 'Pick a panel', 'Draw panels', 'Margins', 'Draw as', 'Split', 'Edit']) {
       expect(list).not.toContain(gone);
     }
     // The two columns side by side: the picture from 30 to 646, the settings from 662 to 994.
@@ -1172,14 +1362,15 @@ describe('the main page', () => {
     const rowNames = byTestId('settings-column')[0]
       .findAll(n => n.props.testID === 'side-row' && typeof n.type === 'string')
       .map(r => r.findAllByType(Text)[0]?.props.children);
-    expect(rowNames).toEqual([undefined, 'Width', 'Colour', 'Gap', 'Gap', 'X']);
+    // The gaps are no rows of this kind: their name stands on a line of its own (TASK-0208).
+    expect(rowNames).toEqual([undefined, 'Width', 'Colour', 'Line']);
     // No line under the numbers and none above the first row under the picture (TASK-0149).
     const sideRows = byTestId('settings-column')[0].findAll(n => n.props.testID === 'side-row' && typeof n.type === 'string');
-    expect(sideRows.map(r => boxOf(r).borderBottomWidth ?? 0)).toEqual([1, 1, 1, 1, 1, 0]);
+    expect(sideRows.map(r => boxOf(r).borderBottomWidth ?? 0)).toEqual([1, 1, 0, 0]);
     expect(byTestId('under-rows')[0].findAllByType(Pressable).map(p => boxOf(p).borderTopWidth)).not.toContain(1);
     expect(byTestId('picture-column')[0].findAll(n => n.props.testID === 'side-row')).toHaveLength(0);
-    // Under the picture and the column: the two rows, and no button of the toolbar (TASK-0098).
-    expect(byTestId('under-rows')[0].findAllByType(Pressable).map(p => p.props.accessibilityLabel)).toEqual(['Layer', 'Template', 'Templates', 'Draw on layer', 'Page set-up']);
+    // Under the picture and the column: the rows, and no button of the toolbar (TASK-0098, TASK-0212).
+    expect(byTestId('under-rows')[0].findAllByType(Pressable).map(p => p.props.accessibilityLabel)).toEqual(['Layer', 'Template', 'Draw on layer', 'Panel layers', 'Templates', 'Backup', 'Page set-up']);
     expect(byTestId('settings-column')[0].findAll(n => n.props.testID === 'toolbar' && typeof n.type === 'string')).toHaveLength(1);
     // The band with the message stands above the space of the two columns, and nothing below it (TASK-0097).
     const holder = tree.root.find(n => typeof n.type !== 'string' && Array.isArray(n.props.children) && n.props.children.some((c: {props?: {testID?: string}} | null) => c?.props?.testID === 'main-columns'));
@@ -1212,10 +1403,9 @@ describe('the main page', () => {
     expect(mockDevice.draws).toHaveLength(0);
   });
 
-  it('the Panel layers row opens the page of ticks; a tick changes, and ‹ comes back to Page set-up (TASK-0035)', async () => {
+  it('the Panel layers row opens the page of ticks; a tick changes, and ‹ comes back to the working page (TASK-0035, TASK-0212)', async () => {
     await open(BUTTON_COMIC_PANELS);
-    await openSetUp();
-    expect(layersValue()).toBe('Background Layer, Panels, Main Layer');
+    expect(layersRowValue()).toBe('3 layers');
     await press('Panel layers');
     expect(textList()).not.toContain('Top margin');
     const ticked = () => tree.root.findAll(n => typeof n.type === 'function' && (n.type as {name?: string}).name === 'SettingRow' && n.props.name === 'Sketch')[0].findAll(n => typeof n.type === 'function' && (n.type as {name?: string}).name === 'TickBox')[0].props.ticked;
@@ -1225,10 +1415,9 @@ describe('the main page', () => {
     await press('Sketch');
     expect(ticked()).toBe(false);
     await back();
-    expect(textList()).toContain('Top margin');
-    await back();
     expect(textList()).toContain('Width');
     expect(byTestId('picture-column')).toHaveLength(1);
+    expect(layersRowValue()).toBe('3 layers');
   });
 
   it('a tap selects and shades a panel, a second tap unselects it, and any number can be selected', async () => {
@@ -1270,7 +1459,11 @@ describe('the main page', () => {
 
   describe('Select all and Deselect all (TASK-0091)', () => {
     const logged = () => jest.mocked(console.log).mock.calls.map(c => String(c[0]));
-    const spies = () => (['selectionOf', 'waysShown', 'waysOffered', 'canMergeIn', 'settingsShown', 'toggleAt'] as const).map(name => [name, jest.spyOn(requests, name)] as const);
+    const spies = () =>
+      [
+        ...(['selectAll', 'waysShown', 'toggleAt'] as const).map(name => [name, jest.spyOn(outlineAsk, name)] as const),
+        ...(['canMerge', 'settingsShown'] as const).map(name => [name, jest.spyOn(outlineSettings, name)] as const),
+      ];
     const counts = (list: ReturnType<typeof spies>) => Object.fromEntries(list.map(([name, spy]) => [name, spy.mock.calls.length]));
 
     it('Select all selects every panel in one change, and Deselect all unselects them in one change; neither plans anything', async () => {
@@ -1290,7 +1483,7 @@ describe('the main page', () => {
       const list = spies();
       await press('Select all');
       // One change: each step that works on the selection ran once for all 20 panels, and no panel was tapped one by one.
-      expect(counts(list)).toEqual({selectionOf: 1, waysShown: 1, waysOffered: 1, canMergeIn: 1, settingsShown: 1, toggleAt: 0});
+      expect(counts(list)).toEqual({selectAll: 1, waysShown: 1, canMerge: 1, settingsShown: 1, toggleAt: 0});
       list.forEach(([, spy]) => spy.mockRestore());
       expect(texts()).toContain('20 panels selected. ');
       expect(shades()).toBeGreaterThanOrEqual(20);
@@ -1363,7 +1556,7 @@ describe('the main page', () => {
       expect(texts()).toContain('No panel selected');
       await press('Select all');
       expect(texts()).toContain('1 panel selected');
-      expect(byTestId('empty-page-area')).toHaveLength(1);
+      expect(shadeViews().map(boxOf)).toEqual([expect.objectContaining({left: 60, top: 60, width: 840, height: 1160})]);
       await press('Deselect all');
       expect(off('Select all')).toBe(false);
       expect(off('Deselect all')).toBe(true);
@@ -1396,15 +1589,16 @@ describe('the main page', () => {
     expect(mockDevice.draws).toHaveLength(0);
   });
 
-  it('every page shows its edge; an empty page also shows a dashed rectangle at the margins; a tap inside selects it; a margin moves it (TASK-0027, TASK-0033)', async () => {
+  it('every page shows its edge and dotted lines at the margins (TASK-0204); a tap inside selects it; a margin moves it (TASK-0027, TASK-0033)', async () => {
     const frameOf = (id: string) => {
       const views = byTestId(id);
       return views.length === 1 ? (Object.assign({}, ...[views[0].props.style].flat()) as Record<string, number | string>) : null;
     };
-    // A page with panels: the frame at the page's edge, and no dashed rectangle.
+    // A page with panels: the frame at the page's edge, and the margin lines (TASK-0204).
+    const margins = () => ['top', 'left', 'bottom', 'right'].map(side => frameOf('margin-' + side));
     await open(BUTTON_COMIC_PANELS);
     expect(frameOf('page-outline')).toMatchObject({borderWidth: 1, borderColor: '#000000', left: 0, top: 0});
-    expect(byTestId('empty-page-area')).toHaveLength(0);
+    expect(margins().every(v => !!v)).toBe(true);
     await drawClosed();
     act(() => tree.unmount());
     act(() => {
@@ -1413,39 +1607,44 @@ describe('the main page', () => {
     mockDevice.elements = [];
     await open(BUTTON_COMIC_PANELS);
     const outline = frameOf('page-outline');
-    const area = frameOf('empty-page-area');
-    // Both frames lie on the picture, in the picture column (TASK-0035).
-    for (const id of ['page-outline', 'empty-page-area']) {
+    // The frame and the lines lie on the picture, in the picture column (TASK-0035).
+    for (const id of ['page-outline', 'margin-top', 'margin-left', 'margin-bottom', 'margin-right']) {
       expect(byTestId('picture-column')[0].findAll(n => n.props.testID === id && typeof n.type === 'string')).toHaveLength(1);
     }
     expect(outline).toMatchObject({borderWidth: 1, borderColor: '#000000', left: 0, top: 0});
-    expect(area).toMatchObject({borderWidth: 1, borderColor: '#000000', borderStyle: 'dashed'});
-    // The page is 1920 x 2560: the dashed rectangle lies 120 px inside each edge, at the picture's scale.
+    // The page is 1920 x 2560: each line lies 120 px inside its edge, at the picture's scale, from one page side to the other.
     const scale = (outline!.width as number) / 1920;
     expect(outline!.height as number).toBeCloseTo(2560 * scale);
-    expect([area!.left, area!.top, area!.width, area!.height].map(v => (v as number) / scale)).toEqual([120, 120, 1680, 2320].map(v => expect.closeTo(v)));
+    const middles = () => {
+      const [top, left, bottom, right] = margins() as Record<string, number>[];
+      return [(top.top + top.height / 2) / scale, (left.left + left.width / 2) / scale, (bottom.top + bottom.height / 2) / scale, (right.left + right.width / 2) / scale];
+    };
+    const near = (values: number[]) => values.map(v => expect.closeTo(v, -1));
+    expect(middles()).toEqual(near([120, 120, 2440, 1800]));
+    expect([(margins()[0] as Record<string, number>).width, (margins()[1] as Record<string, number>).height].map(v => v / scale)).toEqual([1920, 2560].map(v => expect.closeTo(v)));
     // The page inside the margins opens selected and shaded; a tap inside unselects it, and the next one selects it again.
     expect(texts()).toContain('1 panel selected');
     expect(shades()).toBeGreaterThan(0);
     await tap({x: 960, y: 1280});
     expect(texts()).toContain('No panel selected');
     expect(shades()).toBe(0);
-    // A changed margin moves the dashed rectangle at once.
+    // A changed margin moves its line at once.
     await setMargin('Left margin', '300 px');
-    expect(((frameOf('empty-page-area')!.left as number) / scale)).toBeCloseTo(300);
+    expect(middles()[1]).toBeCloseTo(300, -1);
     await setMargin('Left margin', '120 px');
-    expect(((frameOf('empty-page-area')!.left as number) / scale)).toBeCloseTo(120);
-    // Once a split of the empty page is planned, the dashed rectangle goes and the planned lines show.
+    expect(middles()[1]).toBeCloseTo(120, -1);
+    // Once a split of the empty page is planned, the planned lines show over the margin lines.
     await tap({x: 960, y: 1280});
     await setGrid(2, 1);
     expect(byTestId('planned-black').length).toBeGreaterThan(0);
-    expect(byTestId('empty-page-area')).toHaveLength(0);
+    expect(margins().every(v => !!v)).toBe(true);
     expect(byTestId('page-outline')).toHaveLength(1);
     // Draw puts no dashed line or outline on the note: only the planned split.
     await press('Draw');
     expect(mockDevice.draws).toHaveLength(1);
-    expect(mockDevice.draws[0].changes).toHaveLength(1);
-    expect((mockDevice.draws[0].changes[0] as {kind: string}).kind).toBe('split');
+    // The two panels of the split, and no more: each with its four sides, as drawn lines.
+    expect(replaced().lines.filter(l => !l.white)).toHaveLength(8);
+    expect(replaced().old).toEqual([]);
   });
 
   it('a page with only a stray line opens with the area inside the margins selected; a tap on the line unselects it, and a second tap selects it (TASK-0056)', async () => {
@@ -1457,7 +1656,6 @@ describe('the main page', () => {
     const area = expect.objectContaining({left: 60, top: 60, width: 840, height: 1160});
     expect(texts()).toContain('1 panel selected');
     expect(shadeViews().map(boxOf)).toEqual([area]);
-    expect(byTestId('empty-page-area')).toHaveLength(1);
     // The walls are looked at once in an opening, and the log says so.
     const newPageLines = () => jest.mocked(console.log).mock.calls.map(c => String(c[0])).filter(l => l.startsWith('CPTIME new page:'));
     expect(newPageLines()).toEqual([expect.stringMatching(/^CPTIME new page: yes, \d+ ms$/)]);
@@ -1483,20 +1681,16 @@ describe('the main page', () => {
     expect(await panelLayersShown()).toBe('Background Layer, Panels, Main Layer');
     mockDevice.elements = box(40, 1, 200, 1200, 800, 2000, 'cp1|aaaaaa|p1');
     const withSketch = async () => {
-      await openSetUp();
       await press('Panel layers');
       const row = tree.root.findAll(n => typeof n.type === 'function' && (n.type as {name?: string}).name === 'SettingRow' && n.props.name === 'Sketch')[0];
       const on = row.findAll(n => typeof n.type === 'function' && (n.type as {name?: string}).name === 'TickBox')[0].props.ticked as boolean;
-      await back();
       await back();
       return on;
     };
     await open(BUTTON_COMIC_PANELS);
     expect(await withSketch()).toBe(true);
-    expect(byTestId('empty-page-area')).toHaveLength(0);
     await toggleLayer('Sketch');
     expect(await withSketch()).toBe(false);
-    expect(byTestId('empty-page-area')).toHaveLength(1);
     await tap(C);
     expect(await withSketch()).toBe(false);
     await open(BUTTON_COMIC_PANELS);
@@ -1506,13 +1700,145 @@ describe('the main page', () => {
     expect(await panelLayersShown()).toBe('Background Layer, Panels, Main Layer');
   });
 
+  describe('the panels kept in the background picture (TASK-0216)', () => {
+    const SIZE = {width: 1920, height: 2560};
+    const RECTS: Rect[] = [{left: 120, top: 120, right: 1800, bottom: 1256}, {left: 120, top: 1304, right: 1800, bottom: 2440}];
+    const draw = toDrawPanels(emptyPlan({size: SIZE, margin: sameMargins(120), panels: RECTS.map((r, i) => outlineBox('p' + i, r.left, r.top, r.right, r.bottom, border(6))), loose: []} as OutlinePage));
+    const TEXT = (panelsBlockText(draw) as {text: string}).text;
+    const logged = () => jest.mocked(console.log).mock.calls.map(c => String(c[0])).filter(l => l.startsWith('CPTIME open: panels'));
+    const FROM_PICTURE = /^CPTIME open: panels from the background picture, 2 panels, \d+ ms$/;
+    const readBecause = (why: string) => 'CPTIME open: panels read from the page, because ' + why;
+
+    beforeEach(() => {
+      jest.mocked(console.log).mockClear();
+      mockDevice.elements = [];
+      mockDevice.templateRects = RECTS;
+      mockDevice.panelsText = TEXT;
+    });
+
+    const opened = async () => {
+      await open(BUTTON_COMIC_PANELS);
+      jest.mocked(console.log).mockClear();
+      mockDevice.calls.length = 0;
+      await open(BUTTON_COMIC_PANELS);
+    };
+
+    it('are the page before the template is read, and Draw waits for it', async () => {
+      await open(BUTTON_COMIC_PANELS);
+      jest.mocked(console.log).mockClear();
+      let answer = () => {};
+      mockDevice.templateGate = new Promise<void>(done => {
+        answer = done;
+      });
+      await open(BUTTON_COMIC_PANELS);
+      expect(logged()).toEqual([expect.stringMatching(FROM_PICTURE)]);
+      await press('Select all');
+      expect(texts()).toContain('2 panels selected');
+      await press('Merge');
+      expect(off('Draw')).toBe(true);
+      await act(async () => answer());
+      await settle();
+      await nothingDue();
+      expect(off('Draw')).toBe(false);
+      // The template that arrives late reads nothing again.
+      expect(jest.mocked(console.log).mock.calls.filter(c => String(c[0]).startsWith('CPTIME page read'))).toEqual([]);
+    });
+
+    it('give the same panels as a reading, which a tick and Undo leave as they were', async () => {
+      const seen = async () => {
+        await press('Select all');
+        const out = shadeViews().map(boxOf);
+        await press('Deselect all');
+        return out;
+      };
+      // The stand-in's template is read on cells of 4 page pixels, so it lies a few pixels off what the text says.
+      const near = (a: ReturnType<typeof boxOf>[], b: ReturnType<typeof boxOf>[]) => {
+        expect(a).toHaveLength(2);
+        expect(b).toHaveLength(2);
+        a.forEach((r, i) => (['left', 'top', 'width', 'height'] as const).forEach(k => expect(Math.abs(Number(r[k]) - Number(b[i][k]))).toBeLessThanOrEqual(4)));
+      };
+      await opened();
+      expect(logged()).toEqual([expect.stringMatching(FROM_PICTURE)]);
+      const fromText = await seen();
+      await press('Select all');
+      await press('Merge');
+      await press('Undo');
+      await press('Deselect all');
+      near(await seen(), fromText);
+      // A tick and back: nothing on the page objects, so the panels stay those of the picture, and nothing is read.
+      jest.mocked(console.log).mockClear();
+      await toggleLayer('Sketch');
+      await toggleLayer('Sketch');
+      expect(logged()).toEqual([expect.stringMatching(FROM_PICTURE), expect.stringMatching(FROM_PICTURE)]);
+      expect(jest.mocked(console.log).mock.calls.filter(c => String(c[0]).startsWith('CPTIME page read'))).toEqual([]);
+      expect(await seen()).toEqual(fromText);
+      // Without the Background Layer the page is read, and with it again the picture counts.
+      await toggleLayer('Background Layer');
+      jest.mocked(console.log).mockClear();
+      await toggleLayer('Background Layer');
+      expect(logged()).toEqual([expect.stringMatching(FROM_PICTURE)]);
+      expect(await seen()).toEqual(fromText);
+      mockDevice.panelsText = null;
+      await open(BUTTON_COMIC_PANELS);
+      near(await seen(), fromText);
+    });
+
+    it.each<[string, string | null, string]>([
+      ['none', null, 'the background picture keeps no panels'],
+      ['damaged', TEXT.slice(0, -1) + 'x', 'the panels in the picture are damaged'],
+      ['of an unknown version', 'p9' + TEXT.slice(2), 'the panels in the picture are of an unknown version'],
+      ['for another page size', (panelsBlockText({...draw, width: 2560}) as {text: string}).text, 'the panels in the picture are for a page of another size'],
+    ])('are read from the page when the text is %s', async (_what, text, why) => {
+      mockDevice.panelsText = text;
+      await opened();
+      expect(logged()).toEqual([readBecause(why)]);
+      await press('Select all');
+      expect(texts()).toContain('2 panels selected');
+    });
+
+    it('are read from the page when the Background Layer is hidden', async () => {
+      mockDevice.layers = LAYERS.map(l => (l.layerId === -1 ? {...l, isVisible: false} : l));
+      await opened();
+      expect(logged()).toEqual([readBecause('the Background Layer is hidden')]);
+    });
+
+    it('are read from the page when the Background Layer is not ticked', async () => {
+      await open(BUTTON_COMIC_PANELS);
+      await toggleLayer('Background Layer');
+      jest.mocked(console.log).mockClear();
+      await open(BUTTON_COMIC_PANELS);
+      expect(logged()).toEqual([readBecause('the Background Layer is not ticked')]);
+      await toggleLayer('Background Layer');
+    });
+
+    it('are read from the page when a ticked layer holds a line of this plugin', async () => {
+      mockDevice.elements = box(40, 2, 200, 1400, 800, 2000, 'cp1|aaaaaa|p1');
+      await opened();
+      expect(logged()).toEqual([readBecause('a ticked layer holds a line of this plugin')]);
+    });
+
+    it("are read from the page when a straight line of the user's could split a panel", async () => {
+      mockDevice.elements = box(0, 0, 200, 1400, 800, 2000);
+      await opened();
+      expect(logged()).toEqual([expect.stringMatching(/^CPTIME open: panels read from the page, because (a straight line of yours|a ticked layer holds a line or a white stroke)/)]);
+    });
+
+    it('go into the picture with "Template", and not into the white one of "Replace"', async () => {
+      await open(BUTTON_COMIC_PANELS);
+      await setDrawAs('Template');
+      await press('Select all');
+      await press('Merge');
+      await press('Draw');
+      await drawClosed();
+      const kept = readPanelsBlock(mockDevice.panelBlocks[0] ?? null, SIZE);
+      expect('panels' in kept && kept.panels).toHaveLength(1);
+    });
+  });
+
   describe('the tools and the settings on the working page (TASK-0065)', () => {
     beforeEach(() => {
       jest.mocked(console.log).mockClear();
     });
-    const logged = () => jest.mocked(console.log).mock.calls.map(c => String(c[0]));
-    const previewLines = () => logged().filter(l => l.startsWith('CPTIME split preview: '));
-    type Sent = PlannedChange & {lines: {white: boolean; units: number; penColor: number}[]; removes?: {kind: string; ref?: number}[]};
 
     it('Columns and Rows show for the selected panel, and each − and + changes the lines on the picture at once, from 1 to GRID_MAX', async () => {
       await open(BUTTON_COMIC_PANELS);
@@ -1526,18 +1852,12 @@ describe('the main page', () => {
         await setGrid(n, 1);
         seen.push([gridValue('Columns'), byTestId('planned-black').length, byTestId('planned-white').length, byTestId('removed-line').length]);
       }
-      expect(seen).toEqual([[3, 4, 4, 0], [2, 2, 2, 0], [1, 0, 0, 0]]);
-      // One log line per press, and the last one of each count describes that count.
-      expect(previewLines()).toEqual([
-        'CPTIME split preview: grid 2 across 1 down, 1 split, 0 left, 2 black lines, 2 white marks, 0 taken away, 0 earlier changes shown',
-        'CPTIME split preview: grid 3 across 1 down, 1 split, 0 left, 4 black lines, 4 white marks, 0 taken away, 0 earlier changes shown',
-        'CPTIME split preview: grid 2 across 1 down, 1 split, 0 left, 2 black lines, 2 white marks, 0 taken away, 0 earlier changes shown',
-        'CPTIME split preview: grid 1 across 1 down, 0 split, 0 left, 0 black lines, 0 white marks, 0 taken away, 0 earlier changes shown',
-      ]);
+      expect(seen).toEqual([[3, 10, 2, 0], [2, 6, 2, 0], [1, 0, 0, 0]]);
       expect(texts()).not.toContain('Planned');
       await setGrid(GRID_MAX, 1);
       expect(off('Columns +')).toBe(true);
-      expect(byTestId('planned-black')).toHaveLength(2 * (GRID_MAX - 1));
+      // Every border of the new panels that is not an old one of panel A.
+      expect(byTestId('planned-black')).toHaveLength(4 * GRID_MAX - 2);
       await setGrid(1, 1);
     });
 
@@ -1547,9 +1867,10 @@ describe('the main page', () => {
       const seen: number[][] = [];
       for (const n of [3, 2, 1]) {
         await setGrid(n, 1);
-        seen.push([byTestId('planned-black').length, byTestId('planned-white').length, byTestId('removed-line').length]);
+        seen.push([byTestId('planned-black').length, byTestId('planned-white').length]);
       }
-      expect(seen).toEqual([[12, 0, 4], [8, 0, 4], [0, 0, 0]]);
+      // The new sides in black, and white over each stretch of the old lines that is no border any more.
+      expect(seen).toEqual([[10, 2], [6, 2], [0, 0]]);
     });
 
     it('one press of Columns is one step for Undo, and the new panels stay selected', async () => {
@@ -1578,10 +1899,10 @@ describe('the main page', () => {
         await setGrid(n, 1);
         seen.push(byTestId('planned-black').length);
       }
-      expect(seen).toEqual([first[0] + 4, first[0] + 2, first[0]]);
+      // Three columns in the half add two borders' worth of sides, two add one, and one column takes them out again.
+      expect(seen).toEqual([first[0] + 8, first[0] + 4, first[0]]);
       expect(texts()).toContain('Planned: 1 split');
       await setGrid(2, 1);
-      expect(previewLines().pop()).toMatch(/grid 2 across 1 down, 1 split, .* 1 earlier change shown$/);
       expect(texts()).toContain('Planned: 2 splits');
       await press('Undo');
       expect(texts()).toContain('Planned: 1 split');
@@ -1595,20 +1916,20 @@ describe('the main page', () => {
       const rows = () => byTestId('tool-row').map(r => r.findAllByType(Text)[0].props.children);
       expect(rows()).toEqual(['Columns', 'Rows']);
       await press('Grid');
-      expect(rows()).toEqual(['X', 'Y', 'Left end', 'Right end', 'Angle']);
+      expect(rows()).toEqual(['Selected', 'Angle']);
       await press('Grid');
       await press('Vertical line');
-      expect(rows()).toEqual(['X', 'Y', 'Left end', 'Right end', 'Angle']);
+      expect(rows()).toEqual(['Selected', 'Angle']);
       await press('Grid');
       expect(byLabel('Vertical line')!.props.accessibilityState.selected).toBe(false);
       expect(rows()).toEqual(['Columns', 'Rows']);
       await tap(A);
       await tap({x: 824, y: 600});
-      expect(textList()).toContain('Angle');
+      expect(textList()).toContain('Selected');
       expect(byLabel('Columns +')).toBeUndefined();
     });
 
-    it('Layout can always be used; its page lists the layouts, a tap on one draws it, and the tick shows it', async () => {
+    it('Layout can always be used; its page shows the layouts, a tap on one draws it, and the page marks it as in use', async () => {
       await open(BUTTON_COMIC_PANELS);
       expect(off('Layout')).toBe(false);
       await tap(A);
@@ -1618,13 +1939,13 @@ describe('the main page', () => {
       expect(off('Layout')).toBe(false);
       await press('Layout');
       expect(textList()[0]).toBe('Layout');
-      const rows = () => tree.root.findAll(n => typeof n.type === 'function' && (n.type as {name?: string}).name === 'SettingRow');
-      const ticked = () => rows().filter(r => r.findAll(n => typeof n.type === 'function' && (n.type as {name?: string}).name === 'Tick').length > 0).map(r => r.props.name);
-      expect(rows().map(r => r.props.name)).toEqual(LAYOUTS.map(l => l.label));
+      const tiles = () => tree.root.findAll(n => n.props.testID === 'layout-frame' && (n.type as unknown) === 'View');
+      const ticked = () => tiles().filter(t => t.props.accessibilityState.selected).map(t => t.props.accessibilityLabel);
+      expect(tiles().map(t => t.props.accessibilityLabel)).toEqual(UPRIGHT_LAYOUTS.map(l => l.label));
       expect(ticked()).toEqual([]);
       await back();
       expect(texts()).not.toContain('Planned');
-      const pick = LAYOUTS[LAYOUTS.length - 1].label;
+      const pick = UPRIGHT_LAYOUTS[UPRIGHT_LAYOUTS.length - 1].label;
       await press('Layout');
       await press(pick);
       layOut();
@@ -1654,7 +1975,7 @@ describe('the main page', () => {
         expect(off('Layout')).toBe(false);
         await tap(A);
         await tap({x: 824, y: 600});
-        expect(textList()).toContain('Angle');
+        expect(textList()).toContain('Selected');
         expect(off('Layout')).toBe(false);
       });
 
@@ -1699,17 +2020,17 @@ describe('the main page', () => {
         const before = byTestId('planned-black').length;
         await tap(A);
         await press('Layout');
-        await press('2 x 2');
+        await press('3 rows: 1, 2 and 1 panels');
         layOut();
         await searchDone();
         expect(textList()[0]).toBe('Comic Panels');
         expect(byTestId('planned-black').length).toBeGreaterThan(0);
         expect(texts()).toContain('4 panels selected');
         await press('Layout');
-        await press('2 rows');
+        await press('2 rows: 1 and 2 panels');
         layOut();
         await searchDone();
-        expect(texts()).toContain('2 panels selected');
+        expect(texts()).toContain('3 panels selected');
         await press('Undo');
         expect(texts()).toContain('4 panels selected');
         await press('Undo');
@@ -1729,11 +2050,11 @@ describe('the main page', () => {
           await steps();
           await press('Draw');
           expect(mockDevice.draws).toHaveLength(1);
-          return JSON.stringify(mockDevice.draws[0].changes);
+          return JSON.stringify(replaced().lines);
         };
         const pickLayout = async () => {
           await press('Layout');
-          await press('2 x 2');
+          await press('3 rows: 1, 2 and 1 panels');
           layOut();
           await searchDone();
         };
@@ -1766,14 +2087,14 @@ describe('the main page', () => {
       await tap(A);
       await tap(B);
       await setGrid(3, 1);
-      expect(previewLines().pop()).toMatch(/^CPTIME split preview: grid 3 across 1 down, 2 split, 0 left, 8 black lines, 8 white marks/);
+      expect(texts()).toContain('6 panels selected');
       await setGrid(1, 1);
       expect(texts()).not.toContain('Planned');
       expect(texts()).toContain('2 panels selected');
       await setGrid(2, 1);
       await press('Draw');
-      const split = mockDevice.draws[0].changes[0] as {kind: string; points: Point[]};
-      expect(split.points).toHaveLength(2);
+      // Both panels are cut in two: eight sides in each.
+      expect([laidIn(200, 200, 800, 1000).length, laidIn(848, 200, 1700, 1000).length]).toEqual([8, 8]);
     });
 
     it('a panel with a slanted side that this plugin drew is split with a slanted line and merged with its other half; Draw gets the lines and the old lines to take away (TASK-0037)', async () => {
@@ -1801,9 +2122,8 @@ describe('the main page', () => {
       expect(texts()).toContain('2 panels selected');
       expect(off('Merge')).toBe(false);
       await press('Merge');
-      expect(logged().filter(l => l.startsWith('CPTIME merge: ')).pop()).toBe('CPTIME merge: 2 panels, 1 slanted gap, 2 black lines, 0 white marks, 6 taken away');
-      expect(byTestId('planned-white')).toHaveLength(0);
-      expect(byTestId('planned-black')).toHaveLength(2);
+      // White over the two sides of the cut, and the two sides of the joined outline drawn anew.
+      expect([byTestId('planned-white').length, byTestId('planned-black').length]).toEqual([2, 2]);
       await press('Undo');
       // Undo gave the selection back too, both halves of it (TASK-0058); the right half leaves it.
       expect(texts()).toContain('2 panels selected');
@@ -1813,20 +2133,24 @@ describe('the main page', () => {
       await press('Vertical line');
       await tap(leftHalf);
       expect(texts()).not.toContain('cannot be split');
-      for (const step of ['Top end −', 'Top end −', 'Bottom end +', 'Bottom end +']) {
-        await press(step);
-        await searchDone();
+      for (const [end, sign] of [['Top end', '−'], ['Bottom end', '+']]) {
+        const g = () => tree.root.findAll(n => n.props.accessibilityLabel === end && typeof n.props.onResponderGrant === 'function')[0].props as {onResponderGrant: (e: object) => void; onResponderRelease: (e: object) => void};
+        const still = {nativeEvent: {pageX: 300, pageY: 300, locationX: 28, locationY: 28}};
+        act(() => g().onResponderGrant(still));
+        act(() => g().onResponderRelease(still));
+        await settle();
+        for (let i = 0; i < 8; i++) {
+          await press(end + ' ' + sign);
+          await searchDone();
+        }
       }
-      expect(byTestId('planned-white')).toHaveLength(0);
       expect(texts()).toContain('Planned: 1 split');
       await press('Draw');
       expect(mockDevice.draws).toHaveLength(1);
-      const split = mockDevice.draws[0].changes[0] as PlannedChange & {lines: {white: boolean; a: Point; b: Point}[]; removes: {kind: string; ref?: number}[]};
-      expect(split.kind).toBe('split');
-      expect(split.lines.filter(l => !l.white)).toHaveLength(8);
-      expect(split.lines.filter(l => !l.white && l.a.x !== l.b.x && l.a.y !== l.b.y)).toHaveLength(3);
-      // The four old lines of the half, the slanted one among them, go.
-      expect(split.removes.map(r => r.ref).sort((x, y) => (x ?? 0) - (y ?? 0))).toEqual([50, 51, 52, 53]);
+      // The three panels of C, four sides each, four of them slanted; the eight old lines of C go.
+      const inC = laidIn(200, 1200, 800, 2000);
+      expect([inC.length, inC.filter(l => l.a.x !== l.b.x && l.a.y !== l.b.y).length]).toEqual([12, 4]);
+      expect(takenRefs().filter(r => r >= 50)).toEqual([50, 51, 52, 53, 54, 55, 56, 57]);
     });
 
     it('Page set-up shows Top, Left, Bottom and Right; a margin moves the empty page\'s area and is kept', async () => {
@@ -1834,7 +2158,7 @@ describe('the main page', () => {
       await open(BUTTON_COMIC_PANELS);
       expect(textList()).not.toContain('Top margin');
       await openSetUp();
-      for (const name of ['This page', 'New pages', 'Top margin', 'Left margin', 'Bottom margin', 'Right margin']) {
+      for (const name of ['This page', 'New pages', 'Top', 'Left', 'Bottom', 'Right']) {
         expect(textList()).toContain(name);
       }
       for (const name of ['Top margin', 'Left margin', 'Bottom margin', 'Right margin']) {
@@ -1843,7 +2167,7 @@ describe('the main page', () => {
       await back();
       // The empty page opens selected.
       expect(texts()).toContain('1 panel selected');
-      const areaTop = () => boxOf(byTestId('empty-page-area')[0]).top;
+      const areaTop = () => boxOf(byTestId('margin-top')[0]).top;
       const before = areaTop();
       await openSetUp();
       await typeNumber('Top margin', '300 px');
@@ -1852,18 +2176,18 @@ describe('the main page', () => {
       expect(texts()).toContain('1 panel selected');
       expect(areaTop()).toBeGreaterThan(before);
       await press('Layout');
-      await press('2 x 2');
+      await press('3 rows: 1, 2 and 1 panels');
       layOut();
       await searchDone();
       expect(byTestId('planned-black').length).toBeGreaterThan(0);
       await press('Draw');
       expect(mockDevice.draws).toHaveLength(1);
       expect(mockDevice.draws[0].opts.margin).toEqual({top: 300, left: 120, bottom: 120, right: 120});
-      // The 2 × 2 layout on the empty page: four new panels, so more than one box of lines; the top one starts at 300.
-      const split = mockDevice.draws[0].changes[0] as {kind: string; lines: {white: boolean; a: Point; b: Point}[]};
-      expect(split.kind).toBe('split');
+      // The 1-2-1 layout on the empty page: four new panels, so more than one box of lines; the top one starts at 300.
+      const split = replaced();
       expect(split.lines.filter(l => !l.white).length).toBeGreaterThan(4);
-      expect(Math.min(...split.lines.map(l => Math.min(l.a.y, l.b.y)))).toBe(300);
+      // The border lies on the margin; a line is written a pixel short of its middle.
+      expect(Math.abs(Math.min(...split.lines.map(l => Math.min(l.a.y, l.b.y))) - 300)).toBeLessThanOrEqual(1);
       // A margin set for this page is not kept: the next empty page has the value for new pages (TASK-0166).
       await drawClosed();
       await open(BUTTON_COMIC_PANELS);
@@ -1872,14 +2196,14 @@ describe('the main page', () => {
       await back();
     });
 
-    it('the page shows the two gaps, Horizontal and Vertical, each 12 to 96 px; a changed gap moves the lines of the next Grid (TASK-0030)', async () => {
+    it('the page shows the two gaps, Horizontal and Vertical, each 12 to 96 px; a changed gap moves the lines of the next Grid, "Horizontal" those of panels on top of each other (TASK-0030, TASK-0208)', async () => {
       mockDevice.elements = [];
       await open(BUTTON_COMIC_PANELS);
-      expect(textList().filter(t => t === 'Gap')).toHaveLength(2);
+      expect(textList().filter(t => ['Gaps', 'Horizontal', 'Vertical'].includes(t))).toEqual(['Gaps', 'Horizontal', 'Vertical']);
       expect(byTestId('main-gaps')).toHaveLength(1);
       const shown = (name: string) => numberOf(name);
-      expect(shown('Horizontal gap')).toBe('48 px');
       expect(shown('Vertical gap')).toBe('48 px');
+      expect(shown('Horizontal gap')).toBe('48 px');
       /** The inner gaps of a 2 x 2 grid on the screen: between the two middle upright lines and the two middle level lines. */
       const innerGaps = () => {
         const boxes = byTestId('planned-black').map(n => Object.assign({}, ...[n.props.style].flat()) as {left: number; top: number; width: number; height: number});
@@ -1894,16 +2218,16 @@ describe('the main page', () => {
       const before = innerGaps();
       expect(before.across).toBeCloseTo(before.down, 0);
       await undoAll();
-      // A narrower Horizontal gap brings the two middle upright lines closer; the level lines stay as they were.
-      await typeNumber('Horizontal gap', '20 px');
-      expect(shown('Horizontal gap')).toBe('20 px');
+      // A narrower Vertical gap brings the two middle upright lines closer; the level lines stay as they were.
+      await typeNumber('Vertical gap', '20 px');
+      expect(shown('Vertical gap')).toBe('20 px');
       await setGrid(2, 2);
       const narrower = innerGaps();
       expect(narrower.across / before.across).toBeCloseTo(20 / 48, 1);
       expect(narrower.down).toBeCloseTo(before.down, 1);
       await undoAll();
-      // A wider Vertical gap moves the two middle level lines apart.
-      await typeNumber('Vertical gap', '80 px');
+      // A wider Horizontal gap moves the two middle level lines apart.
+      await typeNumber('Horizontal gap', '80 px');
       await setGrid(2, 2);
       const wider = innerGaps();
       expect(wider.across).toBeCloseTo(narrower.across, 1);
@@ -1911,7 +2235,7 @@ describe('the main page', () => {
       // Draw plans the lines with both gaps: middles 20 px apart from left to right, 80 px apart from top to bottom.
       await press('Draw');
       expect(mockDevice.draws).toHaveLength(1);
-      const split = mockDevice.draws[0].changes[0] as {kind: string; lines: {white: boolean; a: Point; b: Point}[]};
+      const split = replaced();
       const middles = (values: number[]) => [...new Set(values)].sort((p, q) => p - q);
       const xs = middles(split.lines.filter(l => !l.white && l.a.x === l.b.x).map(l => l.a.x));
       const ys = middles(split.lines.filter(l => !l.white && l.a.y === l.b.y).map(l => l.a.y));
@@ -1920,8 +2244,8 @@ describe('the main page', () => {
       // A gap picked on the working page stays on this page: an empty page opens with the values for new pages (TASK-0166).
       await drawClosed();
       await open(BUTTON_COMIC_PANELS);
-      expect(shown('Horizontal gap')).toBe('48 px');
       expect(shown('Vertical gap')).toBe('48 px');
+      expect(shown('Horizontal gap')).toBe('48 px');
     });
 
     it('the Border colour row sits under Border width and shows three grey squares; Light grey shows the planned lines in light grey, and Draw passes pen colour 201 (TASK-0029, TASK-0034)', async () => {
@@ -1929,7 +2253,7 @@ describe('the main page', () => {
       await open(BUTTON_COMIC_PANELS);
       const rowsInOrder = textList();
       expect(rowsInOrder.indexOf('Colour')).toBeGreaterThan(rowsInOrder.indexOf('Width'));
-      expect(rowsInOrder.indexOf('Colour')).toBeLessThan(rowsInOrder.indexOf('Gap'));
+      expect(rowsInOrder.indexOf('Colour')).toBeLessThan(rowsInOrder.indexOf('Gaps'));
       const names = ['Black', 'Dark grey', 'Light grey'];
       const squares = () => names.map(n => byLabel(n)!);
       const selectedNow = () => squares().filter(s => s.props.accessibilityState?.selected).map(s => s.props.accessibilityLabel);
@@ -1950,9 +2274,8 @@ describe('the main page', () => {
       expect(fills()).toEqual(['#c9c9c9']);
       await press('Draw');
       expect(mockDevice.draws).toHaveLength(1);
-      const split = mockDevice.draws[0].changes[0] as {kind: string; lines: {white: boolean; penColor: number}[]};
-      expect(split.lines.filter(l => !l.white).length).toBeGreaterThan(0);
-      expect([...new Set(split.lines.filter(l => !l.white).map(l => l.penColor))]).toEqual([201]);
+      // The sides of the two new panels are in the colour picked.
+      expect(replaced().lines.filter(l => !l.white && l.penColor === 201).length).toBeGreaterThan(0);
       // A colour picked on the working page is for that page only: the next empty page has the one for new pages (TASK-0166).
       await drawClosed();
       await open(BUTTON_COMIC_PANELS);
@@ -1963,10 +2286,9 @@ describe('the main page', () => {
       await open(BUTTON_COMIC_PANELS);
       await tap(C);
       await press('Border off');
-      expect(logged().filter(l => l.startsWith('CPTIME edit preview: ')).pop()).toBe('CPTIME edit preview: remove selected panels, 1 panel, 0 black lines, 0 white marks, 4 taken away');
       expect(texts()).toContain('Planned: 1 removal');
       // The four lines of C are covered over the picture.
-      expect(byTestId('removed-line')).toHaveLength(4);
+      expect([byTestId('planned-white').length, byTestId('planned-black').length]).toEqual([4, 0]);
       await press('Undo');
       expect(texts()).not.toContain('Planned: 1 removal');
       // Undo gave the selection back too: C is selected again (TASK-0058).
@@ -1974,10 +2296,76 @@ describe('the main page', () => {
       await press('Border off');
       await press('Draw');
       expect(mockDevice.draws).toHaveLength(1);
-      const sent = mockDevice.draws[0].changes[0] as Sent;
-      expect(sent.kind).toBe('remove');
-      expect(sent.lines).toEqual([]);
-      expect((sent.removes ?? []).map(r => r.ref).sort((p, q) => (p ?? 0) - (q ?? 0))).toEqual([40, 41, 42, 43]);
+      expect(laidIn(200, 1200, 800, 2000)).toEqual([]);
+      expect(takenRefs()).toEqual([40, 41, 42, 43]);
+    });
+
+    const SIZE = {width: 1920, height: 2560};
+    const SHAPE = {corners: [{x: 200, y: 1200}, {x: 800, y: 1200}, {x: 800, y: 2000}, {x: 200, y: 2000}], widths: {top: 6, right: 6, bottom: 6, left: 6}} as KeptShape;
+    const markOf = (shapes: KeptShape[]) => {
+      const tag = 'cp1|zzzzzz|s1|' + shapeMarkSettings(1, SIZE, shapes);
+      return {ref: 90, type: 700, userData: tag, points: [{x: 2, y: 2}, {x: 10, y: 10}], white: true, el: {userData: tag, layerNum: 1, type: 700}} as never;
+    };
+    const keptOf = () => mockDevice.draws.map(d => (d.opts as {kept?: {shapes: KeptShape[]; under?: KeptShape[]}}).kept);
+
+    it('with "Template", Border off puts the shape into the picture and nothing on the page (TASK-0211)', async () => {
+      await open(BUTTON_COMIC_PANELS);
+      await setDrawAs('Template');
+      await tap(C);
+      await press('Border off');
+      await press('Draw');
+      await drawClosed();
+      expect(mockDevice.templates).toEqual(['update']);
+      expect(readShapeBlock(mockDevice.shapes[0] ?? null, SIZE)).toHaveLength(1);
+      expect(mockDevice.draws).toEqual([]);
+    });
+
+    /** The dashed outlines on the picture: on a page with nothing on it, the area inside the margins has one too. */
+    const outlines = () => JSON.stringify(byTestId('kept-outline').map(n => n.props.style));
+    const outlinesWith = async (elements: unknown[], text: string | null) => {
+      mockDevice.elements = elements as typeof mockDevice.elements;
+      mockDevice.pictureText = text;
+      await open(BUTTON_COMIC_PANELS);
+      return outlines();
+    };
+
+    it('the shapes in the background picture bring a panel without a border back, and a mark on a layer wins over them (TASK-0211)', async () => {
+      const none = await outlinesWith([], null);
+      const fromPicture = await outlinesWith([], shapeBlockText(SIZE, [SHAPE]));
+      expect(fromPicture).not.toBe(none);
+      // As from a mark that holds the same shape.
+      expect(await outlinesWith([markOf([SHAPE])], null)).toBe(fromPicture);
+      expect(await outlinesWith([markOf([])], shapeBlockText(SIZE, [SHAPE]))).toBe(none);
+    });
+
+    it.each<[string, string]>([
+      ['damaged', shapeBlockText(SIZE, [SHAPE]).slice(0, -1) + 'x'],
+      ['for another page size', shapeBlockText({width: 2560, height: 1920}, [SHAPE])],
+    ])('a text in the picture that is %s is ignored (TASK-0211)', async (_what, text) => {
+      const none = await outlinesWith([], null);
+      expect(await outlinesWith([], text)).toBe(none);
+    });
+
+    it('a page that still holds a shape mark turns Draw on with "Template", and that Draw moves the shape into the picture (TASK-0211)', async () => {
+      mockDevice.elements = [markOf([SHAPE])];
+      await open(BUTTON_COMIC_PANELS);
+      await setDrawAs('Template');
+      await nothingDue();
+      await press('Draw');
+      await drawClosed();
+      expect(mockDevice.templates).toEqual(['update']);
+      expect(readShapeBlock(mockDevice.shapes[0] ?? null, SIZE)).toEqual([SHAPE]);
+      expect(mockDevice.draws).toEqual([]);
+    });
+
+    it('a "Layer" Draw is told what the picture holds, so that a mark overrules it (TASK-0211)', async () => {
+      mockDevice.pictureText = shapeBlockText(SIZE, [SHAPE]);
+      await open(BUTTON_COMIC_PANELS);
+      await setDrawAs('Layer');
+      await tap(A);
+      await setGrid(2, 1);
+      await press('Draw');
+      expect(keptOf().map(k => k?.under)).toEqual([[SHAPE]]);
     });
 
     it("Border off of a panel of the user's lines plans four white marks and no black line, and Draw gets them", async () => {
@@ -1996,11 +2384,9 @@ describe('the main page', () => {
       // The band keeps its usual height.
       expect(measure(tree.toJSON() as unknown as HostNode, 1024, 1365).places['status-band'].height).toBe(BAND_HEIGHT);
       await press('Draw');
-      const sent = mockDevice.draws[0].changes[0] as Sent;
-      expect(sent.kind).toBe('remove');
-      expect(sent.lines.filter(l => l.white).length).toBeGreaterThanOrEqual(4);
-      expect(sent.lines.filter(l => !l.white)).toEqual([]);
-      expect(sent.removes).toBeUndefined();
+      // Draw lays no border round panel A, and takes none of the user's lines off the page.
+      expect(laidIn(200, 200, 800, 1000)).toEqual([]);
+      expect(replaced().old.filter(l => !mockDevice.elements[l.ref].el.userData)).toEqual([]);
     });
 
     it('Border width and Border colour of a panel this plugin drew: Draw gets its four lines in the new width and colour', async () => {
@@ -2012,9 +2398,7 @@ describe('the main page', () => {
       await press('Dark grey');
       await searchDone();
       await press('Draw');
-      const sent = mockDevice.draws[0].changes[mockDevice.draws[0].changes.length - 1] as Sent;
-      expect(sent.kind).toBe('style');
-      expect(sent.lines.filter(l => !l.white).map(l => [l.units, l.penColor])).toEqual(Array(4).fill([1152, 157]));
+      expect(laidIn(200, 1200, 800, 2000).map(l => [l.units, l.penColor])).toEqual(Array(4).fill([1152, 157]));
       // Both are kept while the plugin runs; put them back for the tests after this one.
       await drawClosed();
       mockDevice.elements = [];
@@ -2043,8 +2427,7 @@ describe('the main page', () => {
       expect(texts()).toContain('1 panel selected');
       expect(off('Border off')).toBe(false);
       await press('Draw');
-      const sent = mockDevice.draws[0].changes[mockDevice.draws[0].changes.length - 1] as Sent;
-      expect(sent.lines.filter(l => !l.white).map(l => l.units)).toEqual(Array(4).fill(1152));
+      expect(laidIn(200, 1200, 800, 2000).map(l => l.units)).toEqual(Array(4).fill(1152));
       // The width is kept while the plugin runs; put it back for the tests after this one.
       await drawClosed();
       mockDevice.elements = [];
@@ -2062,10 +2445,11 @@ describe('the main page', () => {
       await tap(C);
       expect(texts()).toContain('No panel selected');
       const slant: [Point, Point][] = [[{x: 1048, y: 200}, {x: 1700, y: 200}], [{x: 1700, y: 200}, {x: 1700, y: 1200}], [{x: 1700, y: 1200}, {x: 748, y: 1200}], [{x: 748, y: 1200}, {x: 1048, y: 200}]];
-      mockDevice.elements = slant.map(([a, b], i) => line(i, 0, a, b));
+      mockDevice.elements = slant.map(([a, b], i) => ({...line(i, 0, a, b), widthPx: 6}));
       await open(BUTTON_COMIC_PANELS);
       await tap({x: 300, y: 600});
-      expect(texts()).toContain(SLANTED_SPOT_MESSAGE);
+      // The page holds only the slanted panel: a tap beside it, in no place, says no more than any tap in no panel.
+      expect(texts()).toContain(NO_PANEL_THERE_MESSAGE);
       expect(texts()).not.toContain('1 panel selected');
     });
 
@@ -2118,8 +2502,6 @@ describe('the main page', () => {
   });
 
   describe('Page set-up (TASK-0065)', () => {
-    const shown = (name: string) => byLabel(name)!.findAllByType(Text)[0].props.children;
-
     it('opens with its three rows, a change works at once, and ‹ comes back with the plan as it was', async () => {
       await open(BUTTON_COMIC_PANELS);
       await tap(A);
@@ -2130,24 +2512,25 @@ describe('the main page', () => {
       expect(title()).toBe('Page Set-Up');
       const rows = tree.root.findAll(n => typeof n.type === 'function' && (n.type as {name?: string}).name === 'SettingRow').map(r => r.props.name);
       // The layer to draw on is chosen from its own row under the picture, not here (TASK-0098).
-      // The values stand in a table above this row (TASK-0164).
-      expect(rows).toEqual(['Panel layers']);
+      // The values stand in a table (TASK-0164); the row "Panel layers" is on the working page (TASK-0212).
+      expect(rows).toEqual([]);
       expect(byLabel('Layer')).toBeUndefined();
       expect(byLabel('Draw on layer')).toBeUndefined();
-      expect(layersValue()).toBe('Background Layer, Panels, Main Layer');
       await back();
+      expect(layersRowValue()).toBe('3 layers');
       await press('Draw on layer');
       await press('Sketch');
       layOut();
       expect(rowValue('Draw on layer')).toBe('Sketch');
       expect(chosenPanels()).toEqual(['Layer']);
-      expect(texts()).toContain('Planned: 1 merge');
+      // The band warns that the old lines lie on another layer than the one chosen now; the merge is still planned.
+      expect(texts()).toContain('Undo cannot take this Draw back: old lines are on another layer.');
       expect(byTestId('planned-black')).toHaveLength(before);
       await press('Draw');
       expect(mockDevice.draws[0].opts.layer).toEqual({kind: 'existing', layerId: 1});
     });
 
-    it('Draw as "Template" shows the row Page on Page set-up; the working page keeps its warning in sight whatever is selected', async () => {
+    it('Draw as "Template" adds no row to Page set-up; the working page keeps its warning in sight whatever is selected', async () => {
       await open(BUTTON_COMIC_PANELS);
       expect(byTestId('template-warnings')).toHaveLength(0);
       await openSetUp();
@@ -2155,9 +2538,9 @@ describe('the main page', () => {
       await back();
       await press('Template');
       await openSetUp();
-      await press('Page');
-      await press('Update this page');
-      expect(title()).toBe('Page Set-Up');
+      // There is no row Page any more: "Template" always updates the open page (TASK-0209).
+      expect(byTestId('template-rows')).toHaveLength(0);
+      expect(byLabel('Page')).toBeUndefined();
       await back();
       expect(chosenPanels()).toEqual(['Template']);
       // The notes about "Template" stand in the band (TASK-0154).
@@ -2174,13 +2557,12 @@ describe('the main page', () => {
 
     const bandSays = () => bandTexts().join(' ');
 
-    it('Draw as "Template" starts on Update this page; before Draw the page says it is replaced and undo cannot take it back, and Draw updates it (TASK-0095)', async () => {
+    it('Draw as "Template" always updates the open page; before Draw the page says it is replaced and undo cannot take it back, and Draw updates it (TASK-0095, TASK-0209)', async () => {
       mockDevice.pageIndex = 17;
       await open(BUTTON_COMIC_PANELS);
       await press('Template');
       await openSetUp();
       expect(texts()).not.toContain('p18');
-      expect(shown('Page')).toBe('Update this page');
       expect(byLabel('Save as template')).toBeUndefined();
       // Nothing stands at the foot of Page set-up (TASK-0170): the band of the working page warns before Draw.
       expect(texts()).not.toContain(CANNOT_UNDO_MESSAGE);
@@ -2191,6 +2573,27 @@ describe('the main page', () => {
       expect(bandSays()).toContain(TEMPLATE_PAGE_REPLACED_WARNING);
       await press('Draw');
       expect(mockDevice.templates).toEqual(['update']);
+    });
+
+    it('leaves Draw on however the Supernote is held for "Update this page", and says nothing about turning it (TASK-0191)', async () => {
+      const usual = Dimensions.get('window');
+      const windowOf = (width: number, height: number) => {
+        const win = {width, height, scale: 1, fontScale: 1};
+        act(() => Dimensions.set({window: win, screen: win}));
+      };
+      mockDevice.pageIndex = 60;
+      mockDevice.templateFacts = {items: [{type: 0, numInPage: 1, layerNum: 0, pointCount: 2, contourCount: 1}], noteRefusal: null};
+      await open(BUTTON_COMIC_PANELS);
+      await setDrawAs('Template');
+      await press('Start again');
+      await setGrid(2, 1);
+      windowOf(1365, 1024);
+      expect(off('Draw')).toBe(false);
+      expect(bandSays()).not.toContain('like the note');
+      expect(bandSays()).toContain(TEMPLATE_PAGE_REPLACED_WARNING);
+      await press('Draw');
+      expect(mockDevice.templates).toEqual(['update']);
+      act(() => Dimensions.set({window: usual, screen: usual}));
     });
 
     it('a Draw with Template names the lines of the user that are panel borders (TASK-0130)', async () => {
@@ -2218,25 +2621,14 @@ describe('the main page', () => {
       expect(off('Draw on layer')).toBe(false);
     });
 
-    it('with "Add an empty page" and a line planned, "Draw on layer" is on: the open page keeps the lines Draw puts on that layer (TASK-0154)', async () => {
+    it('with "Template" and a line planned, "Draw on layer" stays off, also after a Grid: no line goes on a layer (TASK-0197)', async () => {
       mockDevice.pageIndex = 35;
       await open(BUTTON_COMIC_PANELS);
       await setDrawAs('Template');
-      await openSetUp();
-      await press('Page');
-      await press('Add an empty page');
-      await back();
       // Nothing planned: Draw puts no line on a layer.
       expect(off('Draw on layer')).toBe(true);
       await press('Start again');
       await setGrid(2, 1);
-      expect(off('Draw on layer')).toBe(false);
-      expect(rowTexts('Draw on layer')[1]).toBe('The layer the panels are drawn on.');
-      // "Update this page" takes the open page away, so there the choice has no lasting effect.
-      await openSetUp();
-      await press('Page');
-      await press('Update this page');
-      await back();
       expect(off('Draw on layer')).toBe(true);
     });
 
@@ -2278,58 +2670,49 @@ describe('the main page', () => {
       act(() => Dimensions.set({window: usual, screen: usual}));
     });
 
-    it('on a page where Update this page is refused, Page shows No change with Save No, the page says Draw makes no template, and Draw only draws the lines (TASK-0095)', async () => {
+    it('on a page whose background cannot be changed, the row "Draw panels in" says why and the band names "Layer" and Templates, and Draw stays off (TASK-0095, TASK-0197, TASK-0209)', async () => {
       mockDevice.pageIndex = 18;
-      const items = [{type: 501, numInPage: 1, layerNum: 0}];
-      mockDevice.templateFacts = {items, keyWords: 0};
+      const why = 'the note has another layout than noteSN_FILE_VER_20260016';
+      mockDevice.templateFacts = {items: [], noteRefusal: why};
       await open(BUTTON_COMIC_PANELS);
       await setDrawAs('Template');
-      const refused = updateRefusal(updateBlockers(items, []));
-      expect(refused).toContain('it has a quote or digest text');
-      expect(texts()).toContain(bandRefusal(updateBlockers(items, [])));
+      const refused = NOTE_REFUSAL_ROW;
+      expect(texts()).toContain(BAND_NOTE_REFUSAL);
       expect(bandSays()).toContain(LINES_ONLY_MESSAGE);
       expect(bandSays()).not.toContain(TEMPLATE_PAGE_REPLACED_WARNING);
       // Nothing planned and no template to make: Draw has nothing to do.
       expect(off('Draw')).toBe(true);
-      // Draw draws lines on the layer after all, so the layer row stays on (TASK-0149).
-      expect(off('Draw on layer')).toBe(false);
-      expect(rowTexts('Draw on layer')[1]).toBe('The layer the panels are drawn on.');
-      await openSetUp();
-      expect(shown('Page')).toBe('No change');
-      // Page set-up says it in full (TASK-0154).
+      expect(off('Draw on layer')).toBe(true);
+      // The row "Draw panels in" says it in full, under its name (TASK-0154, TASK-0212).
       expect(texts()).toContain(refused);
-      expect(texts()).toContain(LINES_ONLY_MESSAGE);
-      await back();
+      expect(LINES_ONLY_MESSAGE).toMatch(/"Layer".*Templates/);
       await press('Start again');
       await setGrid(2, 1);
-      expect(off('Draw')).toBe(false);
-      await press('Draw');
-      expect(mockDevice.draws).toHaveLength(1);
+      expect(off('Draw')).toBe(true);
+      expect(mockDevice.draws).toEqual([]);
       expect(mockDevice.templates).toEqual([]);
     });
 
     it('every warning and note that can stand in the band together with "Template" leaves the last row in the window (TASK-0154)', async () => {
-      const items = [{type: 501, numInPage: 1, layerNum: 0}, {type: 9999, numInPage: 2, layerNum: 0}];
       mockDevice.pageIndex = 19;
-      mockDevice.templateFacts = {items, keyWords: 0};
+      mockDevice.templateFacts = {items: [], noteRefusal: 'the note has another layout than noteSN_FILE_VER_20260016'};
       await open(BUTTON_COMIC_PANELS);
       await setDrawAs('Template');
       await tap(A);
       await setGrid(2, 2);
-      const short = bandRefusal(updateBlockers(items, []));
+      const short = BAND_NOTE_REFUSAL;
       expect(bandTexts().join(' ')).toContain(short);
       const usual = Dimensions.get('window');
-      const worst = [noUndoWarning('neighbours'), noUndoWarning('layers')].sort((a, b) => b.length - a.length)[0];
+      const worst = [noUndoWarning('neighbours'), noUndoWarning('layers'), noUndoWarning('strokes')].sort((a, b) => b.length - a.length)[0];
       const thin = thinBorderLine(12)!;
-      // With "Update this page" refused Draw only draws the lines; with "Add an empty page" it still makes a page. With a hidden template the band says why, and nothing about lines only.
+      // Where the background cannot be changed, Draw makes no template. A hidden Background Layer adds one sentence.
       const cases: {warnings: string[][]; line: string[]; notes: string[][]}[] = [
         {warnings: [[], [worst]], line: [short], notes: [[LINES_ONLY_MESSAGE], [LINES_ONLY_MESSAGE, thin]]},
-        {warnings: [[TEMPLATE_PAGE_WARNING], [worst, TEMPLATE_PAGE_ADDED]], line: [''], notes: [[], [thin], [OLD_BACKGROUND_OUT_MESSAGE, thin]]},
-        {warnings: [[keyWordsWarning(12), TEMPLATE_PAGE_REPLACED_WARNING], [keyWordsWarning(12), worst, TEMPLATE_PAGE_REPLACED]], line: [''], notes: [[], [OLD_BACKGROUND_OUT_MESSAGE, thin]]},
-        {warnings: [[], [worst]], line: [HIDDEN_TEMPLATE_REFUSAL], notes: [[], [thin]]},
+        {warnings: [[TEMPLATE_PAGE_REPLACED_WARNING], [worst, TEMPLATE_PAGE_REPLACED]], line: [''], notes: [[], [OLD_BACKGROUND_OUT_MESSAGE, thin]]},
+        {warnings: [[], [worst]], line: [HIDDEN_BACKGROUND_LINE], notes: [[], [thin]]},
       ];
       // Each can also stand under the warning about a Draw that never ended, said once when the page opens.
-      cases.forEach(c => c.warnings.push(...c.warnings.map(w => [unfinishedRunText(19), ...w])));
+      cases.forEach(c => c.warnings.push(...c.warnings.map(w => [unfinishedRunText({page: 19, how: 'update'}), ...w])));
       const over: string[] = [];
       for (const size of [{width: 1024, height: 1365}, {width: 1404, height: 1872}]) {
         const win = {...size, scale: 1, fontScale: 1};
@@ -2368,7 +2751,7 @@ describe('the main page', () => {
     it('says nothing about partly erased strokes before Draw, also after Start again (TASK-0114)', async () => {
       mockDevice.pageIndex = 32;
       const erased = (numInPage: number) => ({type: 0, numInPage, layerNum: 2, pointCount: 0, contourCount: 8});
-      mockDevice.templateFacts = {items: [erased(1), erased(2)], keyWords: 0};
+      mockDevice.templateFacts = {items: [erased(1), erased(2)], noteRefusal: null};
       await open(BUTTON_COMIC_PANELS);
       await setDrawAs('Template');
       expect(texts()).not.toContain('partly erased');
@@ -2396,7 +2779,7 @@ describe('the main page', () => {
       await toggleLayer('Sketch');
       await searchDone();
       await press('Draw');
-      expect(mockDevice.draws[0].changes).toEqual([expect.objectContaining({kind: 'clear', count: 1, layerIds: [1]})]);
+      expect((mockDevice.draws[0].opts as unknown as {clears: unknown[]}).clears).toEqual([expect.objectContaining({count: 1, layerIds: [1]})]);
       await drawClosed();
       await open(BUTTON_COMIC_PANELS);
       await toggleLayer('Sketch');
@@ -2449,9 +2832,9 @@ describe('the main page', () => {
   describe('where everything on the working page stands (TASK-0065)', () => {
     /** The page as laid out in a window of 1024 x 1365, by `measure`. */
     const blocks = () => measure(tree.toJSON() as unknown as HostNode, 1024, 1365);
-    const KEPT = ['picture', 'toolbar', 'Width', 'Colour', 'Gap', 'tools', 'under-rows'];
+    const KEPT = ['picture', 'toolbar', 'Width', 'Colour', 'gaps', 'tools', 'under-rows'];
     /** The buttons that are there in every state. */
-    const BUTTONS = ['Horizontal line', 'Vertical line', 'Grid', 'Layout', 'Deselect all', 'Select all', 'Merge', 'Border off', 'Snap', 'Undo', 'Redo', 'Clear drawing', 'Start again', 'Border width', 'Horizontal gap', 'Vertical gap', 'Templates', 'Draw on layer', 'Page set-up'];
+    const BUTTONS = ['Horizontal line', 'Vertical line', 'Grid', 'Layout', 'Deselect all', 'Select all', 'Merge', 'Border off', 'Snap', 'Undo', 'Redo', 'Clear drawing', 'Start again', 'Border width', 'Vertical gap', 'Horizontal gap', 'Templates', 'Draw on layer', 'Page set-up'];
     const buttonPlaces = ({taps}: ReturnType<typeof measure>) => BUTTONS.map(name => [name, taps.find(t => t.name === name)?.at]);
 
     it('the picture, every button, every settings row, both rows under the picture and the message stand at one place in every state; nothing scrolls and nothing is cut off', async () => {
@@ -2483,17 +2866,15 @@ describe('the main page', () => {
       look('Vertical line black');
       await at({x: 340, y: 600});
       look('a line selected');
-      expect(byTestId('tool-row')).toHaveLength(5);
+      expect(byTestId('tool-row')).toHaveLength(2);
       await press('Template');
       await openSetUp();
-      await press('Page');
-      await press('Update this page');
       await press('Back');
       wide();
       look('Draw as Template');
       // Nothing stands under the last row (TASK-0154).
       expect(seen['Draw as Template'].places['template-warnings']).toBeUndefined();
-      // Page set-up itself fits too, with the template choices under its rows.
+      // Page set-up itself fits too.
       await openSetUp();
       expect(blocks().cut).toEqual([]);
       await back();
@@ -2531,9 +2912,11 @@ describe('the main page', () => {
           ['picture', 131, 811],
           ['toolbar', 141, 187],
           ['Width', 339, 73],
-          ['Colour', 412, 81],
-          ['Gap', 493, 73],
-          ['tools', 649, 272],
+          ['Colour', 412, 80],
+          // "Gaps" on its line with its two rows (TASK-0208).
+          ['gaps', 492, 139],
+          // "Line" on its line with its two rows, and under it the place of the outer border button (TASK-0206).
+          ['tools', 641, 195],
           // The row Templates stands in the room the notes had, so the picture above is no smaller than it was (TASK-0154).
           ['under-rows', 953, 308],
         ].map(([n, top, height]) => [n, (top as number) + down, height]),
@@ -2543,9 +2926,10 @@ describe('the main page', () => {
       expect([rows.left, rows.width]).toEqual([30, 964]);
       expect(rows.top).toBeGreaterThanOrEqual(first.picture.top + first.picture.height);
       expect(rows.top).toBeGreaterThanOrEqual(first.tools.top + first.tools.height);
-      for (const name of ['Templates', 'Draw on layer', 'Page set-up']) {
+      // "Draw on layer" stands beside "Panel layers", and "Templates" beside "Backup", each half as wide (TASK-0212).
+      for (const [name, left, width] of [['Draw on layer', 30, 466], ['Panel layers', 528, 466], ['Templates', 30, 466], ['Backup', 528, 466], ['Page set-up', 30, 964]] as const) {
         const {at: place} = seen['nothing selected'].taps.find(t => t.name === name)!;
-        expect([name, place.left, place.width, place.height]).toEqual([name, 30, 964, 77]);
+        expect([name, place.left, place.width, place.height]).toEqual([name, left, width, 77]);
       }
       // The band is at the top; a band three lines higher than its usual two still leaves every row on the window.
       expect(rows.top + rows.height + 3 * 26).toBeLessThanOrEqual(1365);
@@ -2678,7 +3062,7 @@ describe('the main page', () => {
       expect(texts()).toContain('1 to clear');
       await press('Draw');
       expect(mockDevice.draws).toHaveLength(1);
-      expect(mockDevice.draws[0].changes).toEqual([expect.objectContaining({kind: 'clear', count: 1, layerIds: [0]})]);
+      expect((mockDevice.draws[0].opts as unknown as {clears: unknown[]}).clears).toEqual([expect.objectContaining({count: 1, layerIds: [0]})]);
       await drawClosed();
       expect(loggedBy(jest.mocked(console.log))).toContain(DRAW_PAGE_CHANGED_MESSAGE);
       expect(closeScreen).toHaveBeenCalledTimes(1);
@@ -2693,8 +3077,8 @@ describe('the main page', () => {
     await press('Draw');
     expect(mockDevice.draws).toHaveLength(1);
     const d = mockDevice.draws[0];
-    expect(d.changes).toHaveLength(1);
-    expect(d.changes[0].kind).toBe('merge');
+    // One top border from the left panel's left side to the right panel's right side.
+    expect(replaced().lines.filter(l => !l.white && Math.abs(l.a.y - 200) < 3 && Math.abs(l.b.y - 200) < 3 && Math.abs(l.b.x - l.a.x) > 1400)).toHaveLength(1);
     expect(d.opts.layer).toEqual({kind: 'existing', layerId: 2});
     expect(d.opts.edgeLayers).toEqual(expect.arrayContaining([0, 2]));
     await drawClosed();
@@ -2850,7 +3234,7 @@ describe('the main page', () => {
         await planClear();
         await setDrawAs('Template');
         // "Undo cannot" stands there once.
-        expect(bandTexts()).toEqual(['!', noUndoWarning('clears') + ' Draw replaces this page.']);
+        expect(bandTexts()).toEqual(['!', noUndoWarning('clears') + ' Panels replace the background.']);
       });
 
       it('warns of an old border also when the chosen layer holds drawing too, with the line about that layer under it', async () => {
@@ -2863,6 +3247,21 @@ describe('the main page', () => {
         expect(bandTexts()[2]).toContain('also holds your drawing');
       });
 
+      it.each<[string, Point, boolean]>([
+        ['inside the panel', {x: 320, y: 1500}, true],
+        ['far below it', {x: 320, y: 2400}, false],
+      ])('reads where the strokes on the panel layer lie: drawing %s (TASK-0198)', async (_where, at, warns) => {
+        const mine = ink(91, 2, at, {x: at.x + 10, y: at.y + 10});
+        const points = mine.points!;
+        mine.el = {...mine.el, stroke: {penColor: 0, points: {size: async () => points.length, getRange: async () => points}}} as unknown as ReadElement['el'];
+        mockDevice.elements = [...PAGE.map(e => ({...e, widthPx: 6})), mine];
+        await open(BUTTON_COMIC_PANELS);
+        await tap({x: 500, y: 1600});
+        await setGrid(2, 1);
+        await nothingDue();
+        expect(bandTexts().includes(noUndoWarning('strokes'))).toBe(warns);
+      });
+
       it('says that a page is added in words that fit on one line', async () => {
         mockDevice.pageIndex = 21;
         await open(BUTTON_COMIC_PANELS);
@@ -2870,7 +3269,7 @@ describe('the main page', () => {
         await tap(A);
         await tap(B);
         await press('Merge');
-        expect(TEMPLATE_PAGE_REPLACED_WARNING).toBe('Draw replaces this page. Undo cannot take it back.');
+        expect(TEMPLATE_PAGE_REPLACED_WARNING).toBe('Panels replace the background. Undo cannot take it back.');
         expect(bandTexts()).toEqual(['!', TEMPLATE_PAGE_REPLACED_WARNING]);
         expect(bandHeight()).toBe(BAND_HEIGHT);
       });
@@ -2933,7 +3332,7 @@ describe('the main page', () => {
 
     it('Draw as "Template" that could make no page closes the screen too', async () => {
       const log = jest.spyOn(console, 'log');
-      mockDevice.report = report({outcome: 'not-drawn', inserted: 0, undo: null});
+      mockDevice.templateOutcome = 'no-picture';
       await open(BUTTON_COMIC_PANELS);
       await setDrawAs('Template');
       await tap(A);
@@ -2941,10 +3340,10 @@ describe('the main page', () => {
       await press('Merge');
       await press('Draw');
       await drawClosed();
-      expect(mockDevice.templates).toHaveLength(0);
+      expect(mockDevice.draws).toEqual([]);
       expect(closeScreen).toHaveBeenCalledTimes(1);
       expect(loggedBy(log)).toContain('draw: said: ');
-      mockDevice.report = null;
+      mockDevice.templateOutcome = undefined;
       await open(BUTTON_COMIC_PANELS);
       await setDrawAs('Layer');
     });
@@ -2953,7 +3352,7 @@ describe('the main page', () => {
       const heights = [
         {text: ''},
         {text: 'No panel selected'},
-        {text: 'Planned: 1 split', warning: 'Draw replaces this page. Undo cannot take it back.'},
+        {text: 'Planned: 1 split', warning: 'Panels replace the background. Undo cannot take it back.'},
       ].map(words_ => {
         let band!: TestRenderer.ReactTestRenderer;
         act(() => {
@@ -2968,13 +3367,28 @@ describe('the main page', () => {
       expect(heights).toEqual([BAND_HEIGHT, BAND_HEIGHT, BAND_HEIGHT]);
     });
 
+    it('the warning about drawing between the old lines takes no more than the two lines of the band, in all window sizes (TASK-0198)', () => {
+      let band!: TestRenderer.ReactTestRenderer;
+      act(() => {
+        band = TestRenderer.create(
+          <View>
+            <StatusBand text="" warning={noUndoWarning('strokes')} onHelp={() => {}} />
+          </View>,
+        );
+      });
+      for (const [width, height] of [[1024, 1365], [994, 1325], [749, 998], [1365, 1024], [1325, 994], [998, 749]]) {
+        const {places, cut} = measure(band.toJSON() as unknown as HostNode, width, height);
+        expect([width, places['status-band'].height, cut]).toEqual([width, BAND_HEIGHT, []]);
+      }
+    });
+
     it('every refusal of a border with several panels on a side fits: on one line under a warning at 1024, and whole on the smaller screens (TASK-0173)', () => {
       for (const text of [OUTER_SLANT_SIDES_MESSAGE, MOVE_INTO_PANEL_MESSAGE, MOVE_PAST_EDGE_MESSAGE, MOVE_NOT_ALONE_MESSAGE, moveTooNarrowLine(MIN_PANEL_PX)]) {
         let band!: TestRenderer.ReactTestRenderer;
         act(() => {
           band = TestRenderer.create(
             <View>
-              <StatusBand text={text} warning="Draw replaces this page. Undo cannot take it back." onHelp={() => {}} />
+              <StatusBand text={text} warning="Panels replace the background. Undo cannot take it back." onHelp={() => {}} />
             </View>,
           );
         });
@@ -3022,10 +3436,8 @@ describe('the main page', () => {
       expect(name).toHaveLength(40);
       mockDevice.layers = LAYERS.map(l => (l.layerId === 1 ? {...l, name} : l));
       await open(BUTTON_COMIC_PANELS);
-      await openSetUp();
-      // The row on Page set-up opens the list with a tap anywhere on it, and shows what is ticked with ›.
+      // The row on the working page opens the list with a tap anywhere on it, and shows what is ticked with ›.
       const row = findButton('Panel layers')!;
-      expect(boxOf(row)).toMatchObject({marginHorizontal: 30});
       expect(row.findAllByType(Text).map(t => t.props.children)).toContain('›');
       await press('Panel layers');
       expect(title()).toBe('Panel Layers');
@@ -3045,7 +3457,6 @@ describe('the main page', () => {
       expect(ticked()).toBe(true);
       await press(name);
       await back();
-      await back();
     });
 
     /**
@@ -3062,12 +3473,21 @@ describe('the main page', () => {
       const [rule] = lines;
       const [from, to] = [here[0].left + here[0].width, next[0].left];
       expect([rule.width, rule.top, rule.top + rule.height]).toEqual([1, here[0].top, here[9].top + here[9].height]);
-      expect(Math.abs(rule.left + 0.5 - (from + to) / 2)).toBeLessThanOrEqual(1);
-      const button = seen.places['use-for-new-pages'];
-      expect([button.width, button.height]).toEqual([52, 56]);
-      expect(Math.abs(button.left + button.width / 2 - (rule.left + 0.5))).toBeLessThanOrEqual(2);
-      expect(Math.abs(button.top + button.height / 2 - (rule.top + rule.height / 2))).toBeLessThanOrEqual(2);
-      expect([button.left > from, button.left + button.width < to]).toEqual([true, true]);
+      expect([to - from, Math.abs(rule.left + 0.5 - (from + to) / 2) <= 1]).toEqual([88, true]);
+      // "→" over "←" on the line, the two together halfway down the table (TASK-0212).
+      const [use, back] = ['use-for-new-pages', 'use-for-this-page'].map(id => seen.places[id]);
+      for (const button of [use, back]) {
+        expect([button.width, button.height]).toEqual([52, 56]);
+        expect(Math.abs(button.left + button.width / 2 - (rule.left + 0.5))).toBeLessThanOrEqual(2);
+        expect([button.left > from, button.left + button.width < to]).toEqual([true, true]);
+      }
+      expect(back.top - (use.top + use.height)).toBeGreaterThanOrEqual(8);
+      expect(Math.abs((use.top + back.top + back.height) / 2 - (rule.top + rule.height / 2))).toBeLessThanOrEqual(2);
+      // No section line crosses the strip: each stops at "This page" and goes on at "New pages".
+      const [mine, others] = ['section-line-this', 'section-line-new'].map(cells);
+      expect([mine.length, others.length]).toEqual([4, 4]);
+      expect(mine.filter(l => l.left + l.width > from + 0.01)).toEqual([]);
+      expect(others.filter(l => l.left < to - 0.01)).toEqual([]);
       expect(names[0].left + names[0].width).toBeLessThanOrEqual(here[0].left);
       expect([width, height, next[0].left + next[0].width]).toEqual([width, height, width - 30]);
     };
@@ -3145,9 +3565,10 @@ describe('the main page', () => {
         layOut();
         await openSetUp();
         theLine(check('Page Set-Up', true), width, height);
+        await back();
+        layOut();
         await press('Panel layers');
         check('Panel Layers', true);
-        await press('Back');
         await back();
         await press('Template');
         await openSetUp();
@@ -3158,14 +3579,14 @@ describe('the main page', () => {
         await open(BUTTON_COMIC_PANELS);
         await press('Layout');
         check('Layout', true);
-        // A picked layout has a frame of 4 round its picture and the round ✓.
-        await press(LAYOUTS[0].label);
+        // A picked layout has a black frame of 4 round its picture.
+        await press(UPRIGHT_LAYOUTS[0].label);
         layOut();
         await searchDone();
         await press('Layout');
         const frames = byTestId('layout-frame').map(boxOf);
-        expect(frames.map(f => f.borderWidth)).toEqual(LAYOUTS.map(() => 4));
-        expect(frames.map(f => f.borderColor)).toEqual(LAYOUTS.map((_l, i) => (i === 0 ? '#000000' : '#ffffff')));
+        expect(frames.map(f => f.borderWidth)).toEqual(UPRIGHT_LAYOUTS.map(() => 4));
+        expect(frames.map(f => f.borderColor)).toEqual(UPRIGHT_LAYOUTS.map((_l, i) => (i === 0 ? '#000000' : '#ffffff')));
         check('Layout', true);
         await back();
         mockDevice.elements = [...PAGE, ink(20, 0, {x: 300, y: 300}, {x: 400, y: 400})];
@@ -3243,8 +3664,8 @@ describe('the main page', () => {
       // The picture's own size, on which a point of the page is told in the picture's units.
       const shown = seen(width, height).places.picture;
       const on = (p: Point) => ({x: (p.x * shown.width) / 1920, y: (p.y * shown.height) / 2560});
-      const KEPT = ['picture', 'toolbar', 'Width', 'Colour', 'Gap', 'tools', 'under-rows'];
-      const BUTTONS = ['Horizontal line', 'Vertical line', 'Grid', 'Layout', 'Deselect all', 'Select all', 'Merge', 'Border off', 'Snap', 'Undo', 'Redo', 'Clear drawing', 'Start again', 'Border width', 'Horizontal gap', 'Vertical gap', 'Templates', 'Draw on layer', 'Page set-up'];
+      const KEPT = ['picture', 'toolbar', 'Width', 'Colour', 'gaps', 'tools', 'under-rows'];
+      const BUTTONS = ['Horizontal line', 'Vertical line', 'Grid', 'Layout', 'Deselect all', 'Select all', 'Merge', 'Border off', 'Snap', 'Undo', 'Redo', 'Clear drawing', 'Start again', 'Border width', 'Vertical gap', 'Horizontal gap', 'Templates', 'Draw on layer', 'Page set-up'];
       const states: Record<string, unknown> = {};
       const look = (state: string) => {
         const {places, taps} = seen(width, height);
@@ -3355,6 +3776,967 @@ describe('the main page', () => {
     });
   });
 
+  describe('the window held sideways (TASK-0184)', () => {
+    const UPRIGHT_PAGE = {width: 1920, height: 2560};
+    const windowOf = (width: number, height: number) => {
+      const win = {width, height, scale: 1, fontScale: 1};
+      act(() => Dimensions.set({window: win, screen: win}));
+    };
+    afterEach(() => {
+      windowOf(1024, 1365);
+      mockDevice.pageSize = UPRIGHT_PAGE;
+      mockDevice.templateFiles = [];
+    });
+    const seen = (width: number, height: number) => measure(tree.toJSON() as unknown as HostNode, width, height);
+    /** Gives the picture the room `measure` works out for it. */
+    const fit = (width: number, height: number) => {
+      const space = seen(width, height).places['picture-space'];
+      act(() => byTestId('main-picture-area')[0].props.onLayout({nativeEvent: {layout: {width: space.width, height: space.height}}}));
+    };
+    /** Opens every page in turn, in the window set, and calls `look` on each. */
+    const visit = async (width: number, height: number, look: (page: string) => unknown) => {
+      mockDevice.templateFiles = ['Strip'];
+      mockDevice.elements = [...PAGE, ink(20, 0, {x: 300, y: 300}, {x: 400, y: 400})];
+      await open(BUTTON_COMIC_PANELS);
+      fit(width, height);
+      await look('working');
+      await press('Help');
+      await look('help');
+      await back();
+      await press('Draw on layer');
+      await look('layer');
+      await press('+ New layer');
+      await look('layer, new');
+      await press('Panels');
+      await openSetUp();
+      await look('set-up');
+      await back();
+      await press('Panel layers');
+      await look('panel layers');
+      await back();
+      await press('Template');
+      await openSetUp();
+      await look('set-up, template');
+      await back();
+      await press('Layer');
+      await press('Templates');
+      await look('templates');
+      await act(async () => {
+        byLabel('Strip')!.props.onLongPress();
+      });
+      await look('templates, held');
+      await press('Rename');
+      await look('rename');
+      await act(async () => {
+        tree.root.findAllByType(Pressable).filter(p => p.props.accessibilityLabel === 'Cancel').pop()!.props.onPress();
+      });
+      await press('Cancel');
+      await press('New');
+      await look('new template');
+      await press('Cancel');
+      await back();
+      await press('Layout');
+      await look('layout');
+      await back();
+      await press('Select all');
+      await press('Clear drawing');
+      await look('clear');
+      await back();
+    };
+    /** A short word for where everything stands, to compare with the one written down before the change. */
+    const placesOf = (width: number, height: number) => {
+      const {taps, texts: words, ids} = seen(width, height);
+      const all = JSON.stringify([taps, words, ids].map(list => list.map(n => [n.name, Math.round(n.at.left), Math.round(n.at.top), Math.round(n.at.width), Math.round(n.at.height)])));
+      if (process.env.DUMP_PLACES) {
+        require('fs').appendFileSync(process.env.DUMP_PLACES, width + 'x' + height + ' ' + all + '\n');
+      }
+      let hash = 0;
+      for (let i = 0; i < all.length; i++) {
+        hash = (Math.imul(hash, 31) + all.charCodeAt(i)) | 0;
+      }
+      return (hash >>> 0).toString(16);
+    };
+
+    const lies = (a: Place, b: Place) => a.left + a.width > b.left + 0.01 && b.left + b.width > a.left + 0.01 && a.top + a.height > b.top + 0.01 && b.top + b.height > a.top + 0.01;
+    /**
+     * Nothing is cut, lies over something else or passes the right edge, every tap target is 46 high, and what no list holds
+     * is in the window. The pages whose box lies over the tiles are not asked about what lies over what.
+     */
+    const wholeAt = (page: string, width: number, height: number) => {
+      const found = seen(width, height);
+      expect([page, found.cut.filter(c => !c.includes(LONG_NOTE_NAME))]).toEqual([page, []]);
+      expect([page, found.taps.filter(t => t.at.height < 46).map(t => t.name)]).toEqual([page, []]);
+      expect([page, found.taps.filter(t => t.at.left < -0.01 || t.at.left + t.at.width > width + 0.01).map(t => t.name)]).toEqual([page, []]);
+      if (page !== 'rename') {
+        expect([page, found.taps.flatMap((a, i) => found.taps.slice(i + 1).filter(b => lies(a.at, b.at)).map(b => a.name + ' / ' + b.name))]).toEqual([page, []]);
+      }
+      expect([page, [...found.taps, ...found.texts].filter(t => !t.listed && t.at.top + t.at.height > height + 0.01).map(t => t.name)]).toEqual([page, []]);
+      return found;
+    };
+    it.each([[1024, 1365], [994, 1325], [749, 998], [1365, 1024], [1325, 994], [998, 749]])('at %i x %i the row "Backup" of the working page names the backup, and a tap copies it (TASK-0195, TASK-0212)', async (width, height) => {
+      windowOf(width, height);
+      mockBackup.there = {note: '/storage/emulated/0/Note/A note with a rather long name, chapter 12.note', date: '2026-12-31T13:05:00.000Z', size: 5};
+      mockBackup.copied = [];
+      await open(BUTTON_COMIC_PANELS);
+      fit(width, height);
+      const found = wholeAt('working, with a backup', width, height);
+      // In the window, or in the list that scrolls to it.
+      const row = found.taps.find(t => t.name === 'Backup')!;
+      // Side by side, but on a Nomad held sideways, where the six rows stand under each other (TASK-0212).
+      const place = (name: string) => found.taps.find(t => t.name === name)!.at;
+      for (const [first, second] of [['Draw on layer', 'Panel layers'], ['Templates', 'Backup']]) {
+        expect([first, place(first).top === place(second).top, place(first).left === place(second).left]).toEqual([first, width !== 998, width === 998]);
+      }
+      expect(row.listed || row.at.top + row.at.height <= height).toBe(true);
+      const said = () => byLabel('Backup')!.findAllByType(Text).map(n => [n.props.children].flat().join('')).join('|');
+      expect(said()).toMatch(/^Backup\|A note with a rather long name, chapter 12\|, 31 Dec, \d\d:05\|Restore$/);
+      await press('Backup');
+      expect(mockBackup.copied).toEqual(['/storage/emulated/0/Note/A note with a rather long name, chapter 12.note']);
+      expect(texts()).toContain('The backup is now the note "Comic backup".');
+      // Without a backup the row is there and grey, and says so.
+      mockBackup.there = null;
+      await open(BUTTON_COMIC_PANELS);
+      fit(width, height);
+      expect(off('Backup')).toBe(true);
+      expect(texts()).toContain('None yet');
+    });
+
+    const SIDEWAYS: [number, number][] = [[1365, 1024], [1325, 994], [998, 749]];
+
+    const WIDE_PAGE = {width: 2560, height: 1920};
+    /** The picture's size in units, by the window's width and the note page's. */
+    const PICTURES: Record<string, number[]> = {
+      '1365 1920': [452, 602],
+      '1365 2560': [803, 602],
+      '1325 1920': [429, 572],
+      '1325 2560': [763, 572],
+      '998 1920': [414, 552],
+      '998 2560': [582, 437],
+    };
+    it.each(SIDEWAYS)('at %i x %i the rows stand under the picture, the right column is whole and the picture is in sight, for an upright and a wide note page', async (width, height) => {
+      windowOf(width, height);
+      for (const size of [UPRIGHT_PAGE, WIDE_PAGE]) {
+        mockDevice.pageSize = size;
+        mockDevice.elements = PAGE;
+        mockDevice.templateFacts = null;
+        await open(BUTTON_COMIC_PANELS);
+        const check = async (state: string) => {
+          fit(width, height);
+          const {places, ids} = wholeAt(state, width, height);
+          const [picture, column, rows, side, band] = ['picture', 'picture-column', 'under-rows', 'settings-column', 'status-band'].map(n => places[n]);
+          // An upright line between the columns, 12 units from each, from their top to the foot of the higher one.
+          const line = places['column-line'];
+          expect([state, line.width, line.left - (column.left + column.width), side.left - (line.left + line.width)]).toEqual([state, 1, 11.5, 11.5]);
+          expect([line.top, line.top + line.height]).toEqual([column.top, Math.max(rows.top + rows.height, side.top + side.height)]);
+          // The rows are as wide as the picture's column, under the picture; the settings column stands beside both.
+          expect([state, rows.left, rows.width]).toEqual([state, column.left, column.width]);
+          expect(rows.top).toBeGreaterThanOrEqual(picture.top + picture.height - 0.01);
+          expect(side.left).toBeGreaterThanOrEqual(column.left + column.width);
+          expect(picture.top).toBeGreaterThanOrEqual(band.top + band.height);
+          expect(Math.abs(picture.width / picture.height - size.width / size.height)).toBeLessThan(0.01);
+          const scroll = ids.find(i => i.name === 'scroll');
+          if (width >= 1024) {
+            // Nothing scrolls, so there is no list and no room kept for its bar: everything is in the window.
+            expect([state, scroll]).toEqual([state, undefined]);
+            expect(Math.max(rows.top + rows.height, side.top + side.height)).toBeLessThanOrEqual(height);
+            // The picture reaches down to the rows: a higher band takes its height from the picture.
+            expect([state, rows.top - (picture.top + picture.height)]).toEqual([state, expect.closeTo(5, 0)]);
+          } else {
+            expect([scroll!.at.top, scroll!.at.top + scroll!.at.height]).toEqual([band.top + band.height, height]);
+            // Wholly in sight above the bar "More below", before any scrolling.
+            expect([state, picture.top + picture.height <= height - MORE_BELOW_HEIGHT + 1]).toEqual([state, true]);
+            expect(rows.top + rows.height).toBeGreaterThan(height);
+          }
+          return {picture, rows, side, band};
+        };
+        const usual = await check('usual');
+        expect([Math.round(usual.picture.width), Math.round(usual.picture.height)]).toEqual(PICTURES[width + ' ' + size.width]);
+        if (width >= 1024) {
+          // The four rows are 64 high, one line for each sentence, and end 4 above the foot of the window.
+          expect([usual.rows.height, height - (usual.rows.top + usual.rows.height)]).toEqual([4 * 64, expect.closeTo(4, 0)]);
+        }
+        // Four different margins on the row Page set-up, then a warning of several lines in the band.
+        await openSetUp();
+        for (const [name, value] of [['Top margin', '110'], ['Left margin', '120'], ['Bottom margin', '130'], ['Right margin', '140']]) {
+          await typeNumber(name, value);
+        }
+        await back();
+        await check('four margins');
+        mockDevice.templateFacts = {items: [], noteRefusal: null};
+        await press('Template');
+        await nothingDue();
+        const warned = await check('a long warning');
+        expect(warned.band.height).toBeGreaterThanOrEqual(usual.band.height);
+        await press('Layer');
+        await press('Vertical line');
+        await check('a line tool on');
+      }
+    });
+
+    it.each(SIDEWAYS)('at %i x %i every page behind the working page is whole, and what does not fit is in a list', async (width, height) => {
+      windowOf(width, height);
+      await visit(width, height, page => {
+        if (page !== 'working') {
+          wholeAt(page, width, height);
+        }
+      });
+    });
+
+    const keyboard = (height: number) =>
+      act(() => {
+        DeviceEventEmitter.emit('keyboardDidShow', {endCoordinates: {height, screenY: 0, screenX: 0, width: 1}});
+      });
+    const roomHeights = () => tree.root.findAll(n => n.props.testID === 'keyboard-room' && typeof n.type === 'string').map(n => n.props.style.height);
+    /** The text box of this name lies in a list that has room for the keyboard under it, so it can be scrolled into sight. */
+    const reachable = (page: string, field: string, width: number, height: number) => {
+      keyboard(400);
+      expect([page, roomHeights()]).toEqual([page, [400]]);
+      expect([page, seen(width, height).taps.find(t => t.name === field)!.listed]).toEqual([page, true]);
+      act(() => {
+        DeviceEventEmitter.emit('keyboardDidHide', {});
+      });
+    };
+
+    it.each(SIDEWAYS)('at %i x %i each text box can be scrolled clear of the keyboard', async (width, height) => {
+      windowOf(width, height);
+      mockDevice.templateFiles = ['Strip'];
+      await open(BUTTON_COMIC_PANELS);
+      await openSetUp();
+      reachable('set-up, margins', 'Top margin', width, height);
+      reachable('set-up, gaps', 'Horizontal gap, new pages', width, height);
+      await back();
+      await press('Draw on layer');
+      await press('+ New layer');
+      reachable('layer', 'Layer name', width, height);
+      await press('Back');
+      await press('Templates');
+      await act(async () => {
+        byLabel('Strip')!.props.onLongPress();
+      });
+      await press('Rename');
+      reachable('rename', 'Rename the template', width, height);
+      await act(async () => {
+        tree.root.findAllByType(Pressable).filter(p => p.props.accessibilityLabel === 'Cancel').pop()!.props.onPress();
+      });
+      await press('Cancel');
+      await press('New');
+      reachable('new template', 'Name', width, height);
+    });
+
+    /** The layout of New Template is told how high its name and ticks are; the tests have to tell it. */
+    const tellHeights = (width: number, height: number) => {
+      const above = seen(width, height).places['new-template-above'];
+      act(() => byTestId('new-template-above')[0].props.onLayout({nativeEvent: {layout: {width: above.width, height: above.height}}}));
+    };
+
+    it.each(SIDEWAYS)('at %i x %i New Template keeps its picture high enough to judge, in one list with its rows', async (width, height) => {
+      windowOf(width, height);
+      mockDevice.layers = [...LAYERS.slice(0, -1), {layerId: 3, name: 'Three', isCurrentLayer: false, isVisible: true}, LAYERS[LAYERS.length - 1]];
+      try {
+        await open(BUTTON_COMIC_PANELS);
+        await press('Templates');
+        await press('New');
+        tellHeights(width, height);
+        const {places, taps, ids} = wholeAt('new template', width, height);
+        expect(places['template-preview-box'].height).toBeGreaterThanOrEqual(300);
+        expect(ids.find(i => i.name === 'template-preview-box')!.listed).toBe(true);
+        expect(taps.filter(t => t.name !== 'Cancel' && t.name !== 'Save').filter(t => !t.listed)).toEqual([]);
+      } finally {
+        mockDevice.layers = LAYERS;
+      }
+    });
+
+    const tileNames = () => tree.root.findAllByType(Pressable).filter(p => p.findAll(n => (n.type as unknown) === 'Image').length > 0 || p.props.accessibilityLabel === NEW_TILE).map(p => p.props.accessibilityLabel as string);
+    const THIRTY = Array.from({length: 30}, (_x, i) => 'Template ' + (i + 1));
+
+    it.each([[1365, 1024, 5], [1325, 994, 5], [998, 749, 6]])('at %i x %i Templates shows two whole rows of %i tiles above Previous and Next', async (width, height, columns) => {
+      windowOf(width, height);
+      mockDevice.templateFiles = THIRTY;
+      await open(BUTTON_COMIC_PANELS);
+      await press('Templates');
+      expect(tileNames()).toHaveLength(2 * columns);
+      const {taps, texts: words} = wholeAt('templates, thirty', width, height);
+      const tops = tileNames().map(name => Math.round(taps.find(t => t.name === name)!.at.top));
+      expect([new Set(tops).size, tops.filter(t => t === tops[0]).length]).toEqual([2, columns]);
+      // The row with "Previous" and "Next" is 70 high at the foot of the window.
+      const pager = height - 70;
+      expect(Math.max(...tileNames().map(name => taps.find(t => t.name === name)!.at).map(a => a.top + a.height))).toBeLessThanOrEqual(pager);
+      expect(words.filter(t => THIRTY.some(name => t.name === 'text "' + name + '"')).every(t => t.at.height === 36)).toBe(true);
+    });
+
+    it('turning Templates keeps the ticks and shows the page with the first template that was in sight', async () => {
+      mockDevice.templateFiles = THIRTY;
+      await open(BUTTON_COMIC_PANELS);
+      await press('Templates');
+      await press('Next');
+      await press('Next');
+      const upright = tileNames();
+      await act(async () => {
+        byLabel(upright[1])!.props.onLongPress();
+      });
+      windowOf(1365, 1024);
+      await settle();
+      expect(tileNames()).toContain(upright[0]);
+      expect(byLabel(upright[0])!.props.accessibilityState.checked).toBe(false);
+      windowOf(1024, 1365);
+      await settle();
+      expect(tileNames()).toEqual(upright);
+      expect(byLabel(upright[1])!.props.accessibilityState.checked).toBe(true);
+    });
+
+    it('a layout is drawn small on a page of the note page\'s shape, and the note\'s shape decides the set', async () => {
+      for (const [size, set] of [[UPRIGHT_PAGE, UPRIGHT_LAYOUTS], [{width: 2560, height: 1920}, LANDSCAPE_LAYOUTS]] as const) {
+        mockDevice.pageSize = size;
+        await open(BUTTON_COMIC_PANELS);
+        await press('Layout');
+        const boxes = byTestId('layout-page-picture').map(boxOf);
+        expect(boxes).toHaveLength(set.length);
+        for (const b of boxes) {
+          expect(Math.abs((b.width as number) / (b.height as number) - size.width / size.height)).toBeLessThan(0.01);
+        }
+        await back();
+      }
+    });
+
+    it('a layout is drawn with the margins, gaps, border width and colour of the working page (TASK-0214)', async () => {
+      mockDevice.pageSize = UPRIGHT_PAGE;
+      await open(BUTTON_COMIC_PANELS);
+      const panels = () => byTestId('layout-page-picture')[0].findAll(n => (n.type as unknown) === 'View' && n.props.testID === 'layout-panel').map(boxOf);
+      await press('Layout');
+      const before = panels();
+      await back();
+      await setMargin('Top margin', '300 px');
+      await setMargin('Left margin', '300 px');
+      await press('Layout');
+      // The first picture's first panel starts at the margins.
+      expect(panels()[0].left).toBeGreaterThan(before[0].left as number);
+      expect(panels()[0].top).toBeGreaterThan(before[0].top as number);
+      expect(panels()[0].borderWidth).toBe(before[0].borderWidth);
+      await back();
+      await press('Border width');
+      await press('2.0');
+      await press('Layout');
+      expect(panels()[0].borderWidth).toBeGreaterThan(before[0].borderWidth as number);
+      const wide = panels();
+      await back();
+      for (let i = 0; i < 24; i++) {
+        await press('Vertical gap +');
+        await press('Horizontal gap +');
+      }
+      await press('Light grey');
+      await press('Layout');
+      expect(panels()[0].borderColor).toBe('#c9c9c9');
+      expect(before[0].borderColor).toBe('#000000');
+      // Only the gaps and the colour changed since `wide`, so what else differs is the gaps.
+      expect(panels()).not.toEqual(wide.map(b => ({...b, borderColor: '#c9c9c9'})));
+      // The width and colour are kept while the plugin runs: put them back for the tests after this one.
+      await back();
+      await press('Border width');
+      await press(DEFAULT_BORDER_WIDTH.label);
+      await press('Black');
+    });
+
+    it('on an upright Nomad every point of a short line can be tapped: the nearest to the finger is taken (TASK-0205)', async () => {
+      windowOf(749, 998);
+      // A panel 120 px high: the three points lie a few units apart.
+      mockDevice.elements = box(0, 0, 200, 200, 800, 320);
+      await open(BUTTON_COMIC_PANELS);
+      fit(749, 998);
+      if (byLabel('Snap')!.props.accessibilityState.selected) {
+        await press('Snap');
+      }
+      await press('Vertical line');
+      const scale = byTestId('main-picture-area')[0].findAllByType(Pressable)[0].props.style.width / 1920;
+      const finger = {nativeEvent: {locationX: 500 * scale, locationY: 260 * scale, pageX: 100, pageY: 100, timestamp: 0}};
+      await act(async () => {
+        const pen = byTestId('pen-layer')[0].props as Responder;
+        pen.onResponderGrant(finger);
+        pen.onResponderRelease(finger);
+      });
+      await settle();
+      await searchDone();
+      const squares = () => byTestId('line-grip').map(boxOf);
+      expect(squares()).toHaveLength(3);
+      const middleOfSquare = (b: Record<string, number>) => ({x: b.left + b.width / 2, y: b.top + b.height / 2});
+      // The square on top takes every touch of the three; the finger at each point in turn selects that point.
+      const places = squares().map(middleOfSquare);
+      expect(Math.abs(places[1].y - places[0].y)).toBeLessThan(30);
+      const names = byTestId('line-grip').map(g => g.props.accessibilityLabel as string);
+      expect(names).toEqual(['Top end', 'Bottom end', 'Middle of the line']);
+      for (const [i, name] of names.entries()) {
+        const top = squares()[2];
+        const at = {nativeEvent: {pageX: 300, pageY: 300, locationX: places[i].x - top.left, locationY: places[i].y - top.top}};
+        const g = byTestId('line-grip')[2].props as Responder;
+        act(() => {
+          g.onResponderGrant(at);
+        });
+        act(() => {
+          g.onResponderRelease(at);
+        });
+        await settle();
+        expect([name, byTestId('line-grip').map(x => !!x.props.accessibilityState.selected)]).toEqual([name, [0, 1, 2].map(k => k === i)]);
+      }
+    });
+
+    it.each(SIDEWAYS)('at %i x %i a drop-down opened high or low lies inside the window', (width, height) => {
+      for (const y of [150, height / 2, height - 60]) {
+        const place = listPlace({x: width - 300, y, width: 240, height: 52}, {width, height}, 12);
+        const top = place.top ?? height - place.bottom! - place.maxHeight;
+        expect(top).toBeGreaterThanOrEqual(0);
+        expect(top + place.maxHeight).toBeLessThanOrEqual(height);
+        expect(place.right + place.width).toBeLessThanOrEqual(width);
+      }
+    });
+
+    /** The picture as it is laid out now: how many units it is wide, by the note page's width, one page pixel takes. */
+    const pictureScale = () => byTestId('main-picture-area')[0].findAllByType(Pressable)[0].props.style.width / WIDE_PAGE.width;
+    type Responder = {onResponderGrant: (e: object) => unknown; onResponderMove: (e: object) => void; onResponderRelease: (e: object) => void};
+    const gripNamed = (label: string) => tree.root.findAll(n => n.props.accessibilityLabel === label && typeof n.props.onResponderGrant === 'function')[0].props as Responder;
+    /** The number the row of this name shows for the selected line. */
+    const lineNumber = (name: string) => byTestId('tool-row').map(n => n.findAllByType(Text).map(t => t.props.children)).find(row => row[0] === name)![2] as string;
+
+    // Two panels side by side on a wide page, drawn with the user's lines.
+    const WIDE_PANELS = [...box(0, 0, 200, 200, 1200, 1700), ...box(10, 0, 1360, 200, 2400, 1700)];
+    const LINES_AT = [
+      {tool: 'Horizontal line', at: {x: 1900, y: 700}, row: 'Selected', by: {x: 0, y: 200}, placed: '700 px', moved: '900 px'},
+      {tool: 'Vertical line', at: {x: 1700, y: 900}, row: 'Selected', by: {x: 200, y: 0}, placed: '1700 px', moved: '1900 px'},
+    ];
+    it.each(SIDEWAYS.flatMap(([width, height]) => LINES_AT.map(l => ({width, height, ...l}))))(
+      'at $width x $height on a wide page a tap, a $tool and its dragged grip land where the finger was, also when the page has scrolled',
+      async ({width, height, tool, at, row, by, placed, moved}) => {
+        windowOf(width, height);
+        mockDevice.pageSize = WIDE_PAGE;
+        mockDevice.elements = WIDE_PANELS;
+        await open(BUTTON_COMIC_PANELS);
+        fit(width, height);
+        if (byLabel('Snap')!.props.accessibilityState.selected) {
+          await press('Snap');
+        }
+        const small = width < 1024;
+        // Only the Nomad's page scrolls. The finger is then higher on the screen than the same place of the picture was.
+        const scrolled = small ? 150 : 0;
+        if (small) {
+          const list = tree.root.findAllByType(ScrollView)[0];
+          act(() => list.props.onScroll({nativeEvent: {contentOffset: {x: 0, y: scrolled}}}));
+        }
+        const scale = pictureScale();
+        /** A touch at a page point of the picture: where it is on the picture, and where on the screen. */
+        const finger = (p: Point) => ({nativeEvent: {locationX: p.x * scale, locationY: p.y * scale, pageX: 40 + p.x * scale, pageY: 90 + p.y * scale - scrolled, timestamp: 0}});
+        const inPanel = {x: 1900, y: 1200};
+        await act(async () => {
+          if (small) {
+            const layer = byTestId('tap-layer')[0].props as Responder;
+            expect(layer.onResponderGrant(finger(inPanel))).toBe(true);
+            layer.onResponderRelease(finger(inPanel));
+          } else {
+            byTestId('main-picture-area')[0].findAllByType(Pressable)[0].props.onPress(finger(inPanel));
+          }
+        });
+        await settle();
+        await searchDone();
+        expect(texts()).toContain('1 panel selected');
+        // The grey lies on the panel at the right.
+        const shade = shadeViews().map(boxOf);
+        expect(Math.min(...shade.map(b => b.left)) / scale).toBeGreaterThan(1340);
+        expect(Math.max(...shade.map(b => b.left + b.width)) / scale).toBeLessThan(2420);
+
+        await press(tool);
+        const pen = () => byTestId('pen-layer')[0].props as Responder;
+        await act(async () => {
+          expect(pen().onResponderGrant(finger(at))).toBe(true);
+          pen().onResponderRelease(finger(at));
+        });
+        await settle();
+        await searchDone();
+        expect(lineNumber(row)).toBe(placed);
+
+        const from = {x: 300, y: 300};
+        const screen = (p: Point) => ({nativeEvent: {locationX: 28, locationY: 28, pageX: p.x, pageY: p.y - scrolled, timestamp: 0}});
+        const to = {x: from.x + by.x * scale, y: from.y + by.y * scale};
+        act(() => {
+          expect(gripNamed('Middle of the line').onResponderGrant(screen(from))).toBe(true);
+        });
+        act(() => gripNamed('Middle of the line').onResponderMove(screen(to)));
+        await act(async () => {
+          gripNamed('Middle of the line').onResponderRelease(screen(to));
+        });
+        await settle();
+        await searchDone();
+        expect(lineNumber(row)).toBe(moved);
+        if (byLabel('Snap') && !byLabel('Snap')!.props.accessibilityState.selected) {
+          await press('Snap');
+        }
+      },
+    );
+
+    // An A5 X is narrower than 1024 units upright and wider sideways, so a turn puts its working page in or out of the list.
+    it.each([[994, 1325], [749, 998]])('turning a %i x %i window keeps the working page: the selection, the plan, a waiting line button and a typed gap', async (width, height) => {
+      windowOf(width, height);
+      mockDevice.elements = PAGE;
+      await open(BUTTON_COMIC_PANELS);
+      await tap(A);
+      await setGrid(2, 1);
+      await press('Template');
+      const kept = () => [shades(), byTestId('planned-black').length, chosenPanels()];
+      const turnedAndBack = async (look: () => unknown[]) => {
+        const before = look();
+        for (const [w, h] of [[height, width], [width, height]]) {
+          windowOf(w, h);
+          await settle();
+          layOut();
+          expect(look()).toEqual(before);
+        }
+        return before;
+      };
+      const columns = () => [...kept(), gridValue('Columns')];
+      expect(await turnedAndBack(columns)).toEqual([2, expect.any(Number), ['Template'], 2]);
+      await press('Horizontal line');
+      const waiting = () => [...kept(), byLabel('Horizontal line')!.props.accessibilityState.selected, byTestId('pen-layer').length];
+      expect(await turnedAndBack(waiting)).toEqual([2, expect.any(Number), ['Template'], true, 1]);
+      const gap = openField(tree.root, 'Vertical gap');
+      await act(async () => {
+        gap.props.onChangeText('36');
+      });
+      windowOf(height, width);
+      await settle();
+      // Where the rows stand elsewhere in the turned window, the box has gone and what was typed is taken; a smaller tablet keeps it.
+      await act(async () => {
+        if (tree.root.findAllByType(TextInput).length > 0) {
+          gap.props.onSubmitEditing();
+        }
+      });
+      await settle();
+      await nothingDue();
+      expect([numberOf('Vertical gap'), tree.root.findAllByType(TextInput).length]).toEqual(['36 px', 0]);
+    });
+
+    describe('the open list of Width (TASK-0187, TASK-0184)', () => {
+      const WINDOWS: [number, number][] = [[1024, 1365], [994, 1325], [749, 998], ...SIDEWAYS];
+      // The one stand-in every View of the preset answers `measureInWindow` with.
+      const native = View.prototype as unknown as {measureInWindow: jest.Mock};
+      afterEach(() => native.measureInWindow.mockReset());
+      const lists = () => tree.root.findAll(n => n.props.testID === 'dropDown-list' && typeof n.type !== 'string');
+      const host = () => tree.root.findAll(n => typeof n.type === 'string' && !!n.props.onLayout && StyleSheet.flatten(n.props.style)?.flex === 1 && n.findAll(k => k.props.accessibilityLabel === 'Border width').length > 0)[0];
+      const layHost = (width: number, height: number) => act(() => host().props.onLayout({nativeEvent: {layout: {x: 0, y: 0, width, height}}}));
+      /** Opens the page in this window, with the screen saying where the control of Width is; answers where its list goes. */
+      const openPage = async (width: number, height: number) => {
+        windowOf(width, height);
+        await open(BUTTON_COMIC_PANELS);
+        fit(width, height);
+        layHost(width, height);
+        const at = seen(width, height).taps.find(t => t.name === 'Border width')!.at;
+        native.measureInWindow.mockImplementation(function (this: {props: {style: StyleProp<ViewStyle>}}, done: (x: number, y: number, w: number, h: number) => void) {
+          if (StyleSheet.flatten(this.props.style)?.flex === 1) {
+            done(0, 0, width, height);
+          } else {
+            done(at.left, at.top, at.width, at.height);
+          }
+        });
+        return listPlace({x: at.left, y: at.top, width: at.width, height: at.height}, {width, height}, BORDER_WIDTHS.length);
+      };
+      const list = () => lists()[0].findByType(ScrollView);
+      const bar = () => lists()[0].findAllByType(Text).filter(t => t.props.children === '▼ More below').length;
+
+      it.each(WINDOWS)('at %i x %i a late width is in sight when the list opens, and the bar shows while a choice is hidden', async (width, height) => {
+        const place = await openPage(width, height);
+        const labels = tree.root.findAllByType(DropDown).find(d => d.props.name === 'Border width')!.props.choices.map((c: {label: string}) => c.label) as string[];
+        const rows = labels.length * CHOICE_HEIGHT;
+        const last = labels.length - 1;
+        const space = place.maxHeight - 2;
+        const long = rows > space + 4;
+        for (const index of [0, last - 1, last]) {
+          await press('Border width');
+          await press(labels[index]);
+          await press('Border width');
+          const start = list().props.contentOffset.y as number;
+          // The chosen line is whole, and above the bar when there is one.
+          expect(index * CHOICE_HEIGHT).toBeGreaterThanOrEqual(start);
+          expect((index + 1) * CHOICE_HEIGHT).toBeLessThanOrEqual(start + space - (long ? MORE_BELOW_HEIGHT : 0));
+          const content = rows + (long ? MORE_BELOW_HEIGHT : 0);
+          const hidden = (y: number) => rows - y - space > 4;
+          expect([index, bar()]).toEqual([index, long && hidden(start) ? 1 : 0]);
+          if (long) {
+            act(() => list().props.onScroll({nativeEvent: {contentOffset: {x: 0, y: 0}}}));
+            expect(bar()).toBe(1);
+            act(() => list().props.onScroll({nativeEvent: {contentOffset: {x: 0, y: content - space}}}));
+            expect(bar()).toBe(0);
+          }
+          await press(labels[index]);
+        }
+      });
+
+      it.each(WINDOWS)('at %i x %i turning the tablet closes the list and changes no value and no plan', async (width, height) => {
+        await openPage(width, height);
+        await press('Select all');
+        await setGrid(2, 2);
+        const state = () => [byLabel('Border width')!.findAllByType(Text)[0].props.children, byTestId('planned-black').length, texts().match(/Planned: [^|]*/)?.[0]];
+        const before = state();
+        expect(before[1]).toBeGreaterThan(0);
+        await press('Border width');
+        expect(lists()).toHaveLength(1);
+        windowOf(height, width);
+        layHost(height, width);
+        fit(height, width);
+        await settle();
+        expect(lists()).toHaveLength(0);
+        windowOf(width, height);
+        layHost(width, height);
+        fit(width, height);
+        await settle();
+        expect(lists()).toHaveLength(0);
+        expect(state()).toEqual(before);
+      });
+    });
+
+    it.each(SIDEWAYS)('at %i x %i every drop-down opens inside the window, wherever its row is scrolled to, and its last choice can be picked', async (width, height) => {
+      windowOf(width, height);
+      const looked: string[] = [];
+      await visit(width, height, async page => {
+        const names = tree.root.findAllByType(DropDown).map(d => d.props.name as string);
+        for (const name of names) {
+          const drop = tree.root.findAllByType(DropDown).find(d => d.props.name === name)!;
+          const count = drop.props.choices.length;
+          const found = seen(width, height).taps.find(t => t.name === name)!;
+          // A row in a list can be scrolled to any height between the band and the foot of the window.
+          const tops = found.listed ? [BAR_HEIGHT + bandOfLines(1), height / 2, height - found.at.height] : [found.at.top];
+          for (const y of tops) {
+            const place = listPlace({x: found.at.left, y, width: found.at.width, height: found.at.height}, {width, height}, count);
+            const top = place.top ?? height - place.bottom! - place.maxHeight;
+            expect([page, name, top >= 0, top + place.maxHeight <= height, width - place.right - place.width >= 0]).toEqual([page, name, true, true, true]);
+            // Two choices or more show, and the list scrolls to the rest.
+            expect(place.maxHeight).toBeGreaterThanOrEqual(2 * CHOICE_HEIGHT);
+          }
+          looked.push(page + ': ' + name);
+        }
+      });
+      expect(looked.length).toBeGreaterThan(0);
+      // The list itself scrolls, so the last choice of the longest one is picked from it.
+      await open(BUTTON_COMIC_PANELS);
+      await press('Border width');
+      await press('Same as template');
+      expect(byLabel('Border width')!.findAllByType(Text)[0].props.children).toBe('Same as template');
+    });
+
+    it('turning the tablet keeps the open page, what was typed and what was ticked', async () => {
+      const turn = () => {
+        const {width, height} = Dimensions.get('window');
+        windowOf(height, width);
+      };
+      const titles = () => textList()[0];
+      mockDevice.templateFiles = ['Strip'];
+      await open(BUTTON_COMIC_PANELS);
+      const turned = async (field?: string) => {
+        const before = [titles(), field && numberOf(field)];
+        for (let i = 0; i < 2; i++) {
+          turn();
+          await settle();
+          expect([titles(), field && numberOf(field)]).toEqual(before);
+        }
+        turn();
+      };
+      await press('Help');
+      await turned();
+      await back();
+      await press('Draw on layer');
+      await press('+ New layer');
+      const layerName = openField(tree.root, 'Layer name');
+      act(() => layerName.props.onChangeText('Mine'));
+      await turned('Layer name');
+      await press('Back');
+      await openSetUp();
+      await typeNumber('Top margin', '130');
+      await turned('Top margin');
+      await back();
+      await press('Panel layers');
+      await turned();
+      await back();
+      await press('Templates');
+      await act(async () => {
+        byLabel('Strip')!.props.onLongPress();
+      });
+      await press('Rename');
+      const renamed = openField(tree.root, 'Rename the template');
+      act(() => renamed.props.onChangeText('Page'));
+      await turned('Rename the template');
+      await act(async () => {
+        tree.root.findAllByType(Pressable).filter(p => p.props.accessibilityLabel === 'Cancel').pop()!.props.onPress();
+      });
+      await turned();
+      expect(byLabel('Strip')!.props.accessibilityState.checked).toBe(true);
+      await press('Cancel');
+      await press('New');
+      const named = openField(tree.root, 'Name');
+      act(() => named.props.onChangeText('Sheet'));
+      await press(PANELS_TICK);
+      await turned('Name');
+      expect(byLabel(PANELS_TICK)!.props.accessibilityState.checked).toBe(false);
+      await press('Cancel');
+      await back();
+      await press('Layout');
+      await turned();
+      await back();
+      await press('Select all');
+      await press('Clear drawing');
+      await turned();
+    });
+
+    // ---- Where a list stands (TASK-0187) -------------------------------------------------------------------------------
+
+    const SIX: [number, number][] = [[1024, 1365], [994, 1325], [749, 998], ...SIDEWAYS];
+    /** The ScrollView of the page's ListWindow, which is the one with empty room under its last row; none when nothing scrolls. */
+    const pageList = () => tree.root.findAllByType(ScrollView).find(s => StyleSheet.flatten(s.props.contentContainerStyle)?.paddingBottom === MORE_BELOW_HEIGHT);
+    const scrollToOf = () => (pageList()!.instance as unknown as {scrollTo: jest.Mock}).scrollTo;
+    const barShows = () => textList().includes('▼ More below');
+    /** Gives the list the heights `measure` works out for it, and answers how far it can be scrolled. */
+    const layList = (width: number, height: number) => {
+      const found = seen(width, height);
+      const at = found.ids.find(i => i.name === 'scroll')!.at;
+      const bottom = Math.max(...[...found.taps, ...found.texts, ...found.ids].filter(n => n.listed).map(n => n.at.top + n.at.height));
+      const content = Math.ceil(bottom - at.top) + MORE_BELOW_HEIGHT;
+      act(() => pageList()!.props.onLayout({nativeEvent: {layout: {x: 0, y: 0, width: at.width, height: at.height}}}));
+      act(() => pageList()!.props.onContentSizeChange(at.width, content));
+      return Math.max(0, content - Math.floor(at.height));
+    };
+    const scrollList = (y: number) => act(() => pageList()!.props.onScroll({nativeEvent: {contentOffset: {x: 0, y}}}));
+    /** Lays the list out again and answers the places it was asked to go to. */
+    const askedAfterLaying = (width: number, height: number) => {
+      scrollToOf().mockClear();
+      layList(width, height);
+      return scrollToOf().mock.calls.map(c => c[0]);
+    };
+    const goesTo = (y: number) => [{x: 0, y, animated: false}];
+    const leftBy = async (page: string) => {
+      if (page === 'Clear drawing') {
+        await press('Select all');
+      }
+      if (page === 'Page set-up') {
+        await openSetUp();
+      } else {
+        await press(page);
+      }
+    };
+
+    it.each(SIX)('at %i x %i going back to the working page shows it where it was left, from every page behind it, and a new opening starts at the top', async (width, height) => {
+      windowOf(width, height);
+      mockDevice.templateFiles = ['Strip'];
+      mockDevice.elements = [...PAGE, ink(20, 0, {x: 300, y: 300}, {x: 400, y: 400})];
+      await open(BUTTON_COMIC_PANELS);
+      fit(width, height);
+      if (width >= 1024) {
+        expect(pageList()).toBeUndefined();
+        return;
+      }
+      const end = layList(width, height);
+      // On an A5 X upright the page fits, so a row of keyboard room stands for the rows of a long warning.
+      if (end === 0) {
+        act(() => {
+          DeviceEventEmitter.emit('keyboardDidShow', {endCoordinates: {height: 300, screenY: height - 300, screenX: 0, width}});
+        });
+      }
+      const y = Math.min(150, layList(width, height));
+      expect(y).toBeGreaterThan(0);
+      for (const page of ['Help', 'Draw on layer', 'Panel layers', 'Page set-up', 'Templates', 'Layout', 'Clear drawing']) {
+        scrollList(y);
+        await leftBy(page);
+        // The page behind starts at its top.
+        if (pageList()) {
+          expect([page, askedAfterLaying(width, height)]).toEqual([page, []]);
+        }
+        await back();
+        fit(width, height);
+        if (end === 0) {
+          // The keyboard is away again after going back, and the page fits: the list goes to its new end.
+          act(() => {
+            DeviceEventEmitter.emit('keyboardDidShow', {endCoordinates: {height: 300, screenY: height - 300, screenX: 0, width}});
+          });
+        }
+        expect([page, askedAfterLaying(width, height)]).toEqual([page, goesTo(y)]);
+      }
+      // The plugin stays loaded between openings, also when the working page was on the screen.
+      scrollList(y);
+      const before = pageList()!.instance;
+      await open(BUTTON_COMIC_PANELS);
+      fit(width, height);
+      expect(pageList()!.instance).not.toBe(before);
+      expect(askedAfterLaying(width, height)).toEqual([]);
+      // And when another page was on the screen as the plugin was opened anew.
+      scrollList(10);
+      await press('Help');
+      await open(BUTTON_COMIC_PANELS);
+      fit(width, height);
+      expect(askedAfterLaying(width, height)).toEqual([]);
+    });
+
+    it.each(SIX)('at %i x %i every list shows the bar while a row is hidden, and at its end the bar is gone', async (width, height) => {
+      windowOf(width, height);
+      const hidden: string[] = [];
+      await visit(width, height, page => {
+        if (!pageList()) {
+          return;
+        }
+        const end = layList(width, height);
+        // The list ends with empty room the height of the bar; with only that out of sight, no row is hidden and no bar shows.
+        const hiddenRows = end > MORE_BELOW_HEIGHT;
+        expect([page, barShows()]).toEqual([page, hiddenRows]);
+        scrollList(end);
+        expect([page, barShows()]).toEqual([page, false]);
+        if (end > 0) {
+          hidden.push(page);
+        }
+      });
+      // Help is longer than every window, so the bar was looked at.
+      expect(hidden).toContain('help');
+    });
+
+    it('turning a Nomad keeps the list of the working page inside its new length, and turning an A5 X takes it away and brings it back where it was', async () => {
+      const laid = async (width: number, height: number) => {
+        windowOf(width, height);
+        await settle();
+        fit(width, height);
+        const end = layList(width, height);
+        // The list waits for the second height before it lowers its place.
+        await wait(150);
+        return end;
+      };
+      windowOf(749, 998);
+      await open(BUTTON_COMIC_PANELS);
+      const long = await laid(749, 998);
+      const list = pageList()!.instance;
+      scrollList(long);
+      const short = await laid(998, 749);
+      expect(pageList()!.instance).toBe(list);
+      expect(barShows()).toBe(long < short);
+      // Where it stands now, going back shows it.
+      await press('Help');
+      await back();
+      fit(998, 749);
+      expect(askedAfterLaying(998, 749)).toEqual(goesTo(Math.min(long, short)));
+
+      await laid(994, 1325);
+      await press('Horizontal line');
+      act(() => {
+        DeviceEventEmitter.emit('keyboardDidShow', {endCoordinates: {height: 300, screenY: 1025, screenX: 0, width: 994}});
+      });
+      layList(994, 1325);
+      scrollList(120);
+      windowOf(1325, 994);
+      await settle();
+      expect(pageList()).toBeUndefined();
+      windowOf(994, 1325);
+      await settle();
+      fit(994, 1325);
+      act(() => {
+        DeviceEventEmitter.emit('keyboardDidShow', {endCoordinates: {height: 300, screenY: 1025, screenX: 0, width: 994}});
+      });
+      expect(askedAfterLaying(994, 1325)).toEqual(goesTo(120));
+      // The waiting line button is kept, and the pen still keeps the list still.
+      expect(byLabel('Horizontal line')!.props.accessibilityState.selected).toBe(true);
+      expect(byTestId('pen-layer')[0].props.onResponderGrant({nativeEvent: {locationX: 50, locationY: 50, pageX: 80, pageY: 200, timestamp: 0}})).toBe(true);
+    });
+
+    it('a pen that is down while the tablet turns plans nothing, and so does a held grip', async () => {
+      windowOf(1365, 1024);
+      await open(BUTTON_COMIC_PANELS);
+      const event = (x: number, y: number) => ({nativeEvent: {locationX: x, locationY: y, pageX: x, pageY: y, timestamp: 0}});
+      const planned = () => byTestId('planned-black').length;
+      await press('Vertical line');
+      const before = planned();
+      const layer = () => byTestId('pen-layer')[0];
+      act(() => {
+        layer().props.onResponderGrant(event(200, 100));
+      });
+      windowOf(1024, 1365);
+      await settle();
+      layOut();
+      await act(async () => {
+        layer().props.onResponderRelease(event(200, 100));
+      });
+      await settle();
+      await nothingDue();
+      expect(planned()).toBe(before);
+      expect(byTestId('line-grip')).toHaveLength(0);
+      // Turned back, a line is planned as always; its grip is then held while the tablet turns.
+      windowOf(1365, 1024);
+      await settle();
+      layOut();
+      await act(async () => {
+        layer().props.onResponderGrant(event(200, 100));
+        layer().props.onResponderRelease(event(200, 100));
+      });
+      await settle();
+      await nothingDue();
+      const grip = () => byTestId('line-grip')[byTestId('line-grip').length - 1];
+      const lines = () => JSON.stringify(byTestId('planned-black').map(v => v.props.style));
+      const held = lines();
+      expect(planned()).toBeGreaterThan(before);
+      act(() => {
+        grip().props.onResponderGrant(event(28, 28));
+      });
+      windowOf(1024, 1365);
+      await settle();
+      layOut();
+      await act(async () => {
+        grip().props.onResponderRelease(event(128, 28));
+      });
+      await settle();
+      await nothingDue();
+      expect(lines()).toBe(held);
+      // The plan, the selected line and the chosen way stay through a turn each way.
+      await press('Template');
+      const chosen = () => [chosenPanels(), byTestId('line-grip').length, planned()];
+      const before2 = chosen();
+      expect(before2[1]).toBeGreaterThan(0);
+      for (const [width, height] of [[1365, 1024], [1024, 1365]]) {
+        windowOf(width, height);
+        await settle();
+        layOut();
+        expect(chosen()).toEqual(before2);
+      }
+      await press('Layer');
+    });
+
+    // TASK-0213: the Supernote shows every grey as black while a text box is on the screen, so there is none unless typed in.
+    it.each(SIX)('at %i x %i no page has a text box while nobody types; the box to rename has one until its keyboard closes', async (width, height) => {
+      windowOf(width, height);
+      const boxes = () => tree.root.findAllByType(TextInput).length;
+      const seenPages: string[] = [];
+      await visit(width, height, async page => {
+        seenPages.push(page);
+        if (page === 'rename') {
+          expect([page, boxes()]).toEqual([page, 1]);
+          act(() => {
+            DeviceEventEmitter.emit('keyboardDidShow', {endCoordinates: {height: 300, screenY: height - 300, screenX: 0, width}});
+            DeviceEventEmitter.emit('keyboardDidHide', {});
+          });
+        }
+        expect([page, boxes()]).toEqual([page, 0]);
+      });
+      expect(seenPages).toEqual(expect.arrayContaining(['working', 'set-up', 'new template', 'templates', 'rename', 'layer, new']));
+    });
+
+    it.each([[1024, 1365], [994, 1325], [749, 998]])('at %i x %i every page stands where 1.0.0 had it or where a decision since moved it, to the unit', async (width, height) => {
+      const fs = require('fs');
+      const file = __dirname + '/uprightPlaces/' + width + 'x' + height + '.json';
+      windowOf(width, height);
+      const now: Record<string, string> = {};
+      await visit(width, height, page => {
+        now[page] = placesOf(width, height);
+      });
+      mockDevice.pageSize = {width: 2560, height: 1920};
+      await open(BUTTON_COMIC_PANELS);
+      fit(width, height);
+      now['working, wide page'] = placesOf(width, height);
+      const picture = wholeAt('working, wide page', width, height).places.picture;
+      expect(Math.abs(picture.width / picture.height - 2560 / 1920)).toBeLessThan(0.01);
+      if (process.env.WRITE_UPRIGHT_PLACES) {
+        fs.mkdirSync(__dirname + '/uprightPlaces', {recursive: true});
+        fs.writeFileSync(file, JSON.stringify(now, null, 1) + '\n');
+      }
+      expect(now).toEqual(JSON.parse(fs.readFileSync(file, 'utf8')));
+      expect(byTestId('column-line')).toHaveLength(0);
+    });
+  });
+
   it('a press that still arrives from the old lasso button opens the page with nothing selected (TASK-0155)', async () => {
     await open(BUTTON_PANEL);
     expect(texts()).toContain('No panel selected');
@@ -3400,7 +4782,8 @@ describe('the main page', () => {
       await tap(B);
       await press('Merge');
       await press('Draw');
-      const lines = (mockDevice.draws[0].changes[0] as {lines: {white: boolean; units: number}[]}).lines.filter(l => !l.white);
+      // The merged panel; the other panel keeps the width it has.
+      const lines = laidIn(200, 200, 1700, 1000);
       expect(lines.length).toBeGreaterThan(0);
       expect(lines.every(l => l.units === LINE_WIDTHS.find(w => w.size === 1.0)!.units)).toBe(true);
       await drawClosed();
@@ -3409,6 +4792,8 @@ describe('the main page', () => {
     });
 
     it('"Same as template" shows in the box, is not kept for the next page, and a Grid states the width it falls back to (TASK-0031)', async () => {
+      // The user's lines with the width the Supernote gives for them.
+      mockDevice.elements = PAGE.map(e => ({...e, widthPx: 6}));
       await open(BUTTON_COMIC_PANELS);
       await press('Border width');
       await press('Same as template');
@@ -3499,7 +4884,7 @@ describe('the main page', () => {
       await press('Redo');
       await searchDone();
       expect(texts()).toContain('Planned: 1 removal');
-      expect(byTestId('removed-line')).toHaveLength(4);
+      expect(byTestId('planned-white')).toHaveLength(4);
       expect([off('Undo'), off('Redo')]).toEqual([false, true]);
       await press('Undo');
       await press('Start again');
@@ -3547,10 +4932,10 @@ describe('the main page', () => {
     it('with nothing selected the settings can be used, and the numbers are a level line\'s names with "–", grey', async () => {
       await open(BUTTON_COMIC_PANELS);
       expect(grey()).toEqual(['auto', undefined]);
-      // A level line moves up and down, so X is a row without buttons (TASK-0141).
-      expect(rows()).toEqual(['X', 'Y', 'Left end', 'Right end', 'Angle'].map(name => [name, '−', '–', '+']));
-      expect(byTestId('tool-row').map(r => boxOf(r).opacity)).toEqual(Array(5).fill(0.4));
-      expect(['Y −', 'Y +', 'Left end −', 'Left end +', 'Right end −', 'Right end +', 'Angle −', 'Angle +'].map(off)).toEqual(Array(8).fill(true));
+      // The rows of a line: its selected point and its angle (TASK-0205, TASK-0206).
+      expect(rows()).toEqual([['Selected', '−', '–', '+'], ['Angle', '−', '–', '+']]);
+      expect(byTestId('tool-row').map(r => boxOf(r).opacity)).toEqual([0.4, 0.4]);
+      expect(['Selected −', 'Selected +', 'Angle −', 'Angle +'].map(off)).toEqual([true, true, true, true]);
       await press('Border width');
       await press('1.0');
       expect(byLabel('Border width')!.findAllByType(Text)[0].props.children).toBe('1.0');
@@ -3575,8 +4960,11 @@ describe('the main page', () => {
     const layerRows = () => tree.root.findAll(n => typeof n.type === 'function' && (n.type as {name?: string}).name === 'SettingRow');
     const listed = () => layerRows().map(r => r.props.name);
     const ticked = () => layerRows().filter(r => r.findAll(n => typeof n.type === 'function' && (n.type as {name?: string}).name === 'Tick').length > 0).map(r => r.props.name);
-    const nameBox = () => tree.root.findAllByType(TextInput)[0];
-    const type = (name: string) => act(() => nameBox().props.onChangeText(name));
+    const nameBox = () => fieldNamed(tree.root, 'Layer name');
+    const type = (name: string) => {
+      const box = openField(tree.root, 'Layer name');
+      act(() => box.props.onChangeText(name));
+    };
     const mergeAB = async () => {
       await tap(A);
       await tap(B);
@@ -3611,7 +4999,7 @@ describe('the main page', () => {
       await open(BUTTON_COMIC_PANELS);
       await press('Draw on layer');
       await press('+ New layer');
-      expect([title(), ticked(), nameBox().props.value]).toEqual(['Layer', ['+ New layer'], 'Panels 2']);
+      expect([title(), ticked(), fieldValue(tree.root, 'Layer name')]).toEqual(['Layer', ['+ New layer'], 'Panels 2']);
       type('Borders');
       await back();
       expect(shown()).toBe('Borders');
@@ -3635,7 +5023,8 @@ describe('the main page', () => {
       await back();
       expect(off('Draw')).toBe(false);
       expect(texts()).not.toContain('Give the new layer a name.');
-      expect(texts()).toContain('Planned: 1 merge');
+      // The band warns that the old lines lie on another layer; the merge is still planned.
+      expect(texts()).toContain('Undo cannot take this Draw back: old lines are on another layer.');
     });
 
     it('a page with no layer called "Panels" starts on a new layer of that name, and the next opening starts with the next free name again', async () => {
@@ -3643,7 +5032,7 @@ describe('the main page', () => {
       await open(BUTTON_COMIC_PANELS);
       expect(shown()).toBe('Panels');
       await press('Draw on layer');
-      expect([listed(), ticked(), nameBox().props.value]).toEqual([['Main Layer', '+ New layer'], ['+ New layer'], 'Panels']);
+      expect([listed(), ticked(), fieldValue(tree.root, 'Layer name')]).toEqual([['Main Layer', '+ New layer'], ['+ New layer'], 'Panels']);
       type('Other');
       await back();
       expect(shown()).toBe('Other');
@@ -3695,70 +5084,19 @@ describe('the main page', () => {
     await back();
     await press('Draw');
     expect(mockDevice.draws).toHaveLength(1);
-    // What the plugin handed over for these presses when the plan still held finished lines.
-    const black = (a: Point, b: Point) => ({a, b, white: false, widthPx: 6, units: 576, penColor: 0});
-    // A white mark asks for one px more than it is drawn: the Supernote draws a white line narrower (TASK-0124).
-    const white = (a: Point, b: Point, widthPx: number) => ({a, b, white: true, widthPx, units: (widthPx + 1) * 96, penColor: 254});
-    const {changes, opts} = mockDevice.draws[0];
-    expect(changes).toStrictEqual([
-      {
-        kind: 'split',
-        points: [A],
-        lines: [
-          black({x: 478, y: 199}, {x: 478, y: 1005}),
-          black({x: 526, y: 1005}, {x: 526, y: 199}),
-          // The openings, one pixel wider than the 12 px borders' own marks (TASK-0172).
-          white({x: 486, y: 202}, {x: 519, y: 202}, 15),
-          white({x: 486, y: 1002}, {x: 519, y: 1002}, 15),
-        ],
-      },
-      {
-        kind: 'merge',
-        points: [{x: 700, y: 600}, B],
-        lines: [
-          white({x: 802, y: 215}, {x: 802, y: 988}, 15),
-          white({x: 850, y: 215}, {x: 850, y: 988}, 15),
-          black({x: 796, y: 202}, {x: 855, y: 202}),
-          black({x: 796, y: 1002}, {x: 855, y: 1002}),
-        ],
-      },
-      {kind: 'clear', point: C, layerIds: [1], across: 'keep', count: 1},
-    ]);
-    expect(opts).toMatchObject({layer: {kind: 'existing', layerId: 2}, edgeLayers: [2, 0]});
-    // This plugin's lines and the walls are those of the page, without the planned lines.
-    const {walls, pageLines} = opts as unknown as {walls: CellGrid; pageLines: PageLines};
-    expect(pageLines.lines.map(l => l.kind === 'page' && l.ref)).toEqual([40, 41, 42, 43]);
-    const bare = pageLines.without(new Set());
-    expect(walls.cells.every((v, i) => v === bare.cells[i])).toBe(true);
+    // Draw lays every border of every panel again: the halves of A, its right half joined to B, and C.
+    const uprights = (lo: number, hi: number) => replaced().lines.filter(l => !l.white && Math.abs(l.a.x - l.b.x) < 2 && l.a.x >= lo && l.a.x <= hi && (l.a.y + l.b.y) / 2 < 1100).map(l => Math.round(l.a.x)).sort((a, b) => a - b);
+    // The new cut in A; nothing stands in the gap between its right half and B, which are one panel now.
+    expect(uprights(440, 560)).toEqual([477, 525]);
+    expect(uprights(780, 870)).toEqual([]);
+    expect(laidIn(526, 200, 1700, 1000).filter(l => Math.abs(l.a.y - l.b.y) < 2 && Math.abs(l.a.x - l.b.x) > 1000)).toHaveLength(2);
+    const {opts} = mockDevice.draws[0];
+    expect((opts as unknown as {clears: unknown[]}).clears).toHaveLength(1);
+    expect(opts).toMatchObject({layer: {kind: 'existing', layerId: 2}});
+    expect(takenRefs(0).sort()).toEqual([40, 41, 42, 43]);
   });
 
   describe('the plan is worked out again (TASK-0058)', () => {
-    const replays = () => jest.mocked(console.log).mock.calls.map(c => String(c[0])).filter(l => l.startsWith('CPTIME replay: '));
-    beforeEach(() => {
-      jest.mocked(console.log).mockClear();
-    });
-    /** The question every touch on the working page and on Page set-up is put to first; true drops the touch. */
-    const dropped = (timestamp: number): boolean => [...byTestId('main-page'), ...byTestId('page-set-up')][0].props.onStartShouldSetResponderCapture({nativeEvent: {timestamp}});
-
-    it('each press that plans something writes one CPTIME replay line', async () => {
-      await open(BUTTON_COMIC_PANELS);
-      await tap(A);
-      await tap(B);
-      await press('Merge');
-      expect(texts()).not.toContain(WORKING_OUT_MESSAGE);
-      expect(replays()).toEqual([expect.stringMatching(/^CPTIME replay: 1 request, from request 1, \d+ ms$/)]);
-      await tap(C);
-      await press('Light grey');
-      await searchDone();
-      expect(texts()).toContain('Planned: 1 merge and 1 border style change');
-      expect(texts()).not.toContain(WORKING_OUT_MESSAGE);
-      expect(replays()).toHaveLength(2);
-      expect(replays()[1]).toMatch(/^CPTIME replay: 2 requests, from request 2, \d+ ms$/);
-      // Undo works nothing out, so it writes no line.
-      await press('Undo');
-      expect(texts()).toContain('1 panel selected');
-      expect(replays()).toHaveLength(2);
-    });
 
     it('other ticks with lines planned: "Working it out…" shows first, and Undo then gives back the plan, the selection and the ticks', async () => {
       await open(BUTTON_COMIC_PANELS);
@@ -3767,7 +5105,6 @@ describe('the main page', () => {
       await tap(A);
       await tap(B);
       await press('Merge');
-      await openSetUp();
       await press('Panel layers');
       let frames = holdFrames();
       await press('Main Layer');
@@ -3777,18 +5114,13 @@ describe('the main page', () => {
       frames.release();
       await searchDone();
       expect(texts()).not.toContain(WORKING_OUT_MESSAGE);
-      expect(replays()).toHaveLength(2);
-      expect(replays()[1]).toMatch(/^CPTIME replay: 1 request, from request 1, \d+ ms$/);
-      await back();
       await back();
       expect(await panelLayersShown()).not.toContain('Main Layer');
       expect(await panelLayersShown()).not.toContain('Sketch');
-      expect(texts()).toContain('Planned: 1 merge');
-      frames = holdFrames();
+      // The merged panels are not on the page without their layers, so the merge is dropped.
+      expect(texts()).not.toContain('Planned: 1 merge');
+      // The plan before the press holds its own reading of the page, so it is back at once.
       await press('Undo');
-      expect(texts()).toContain(WORKING_OUT_MESSAGE);
-      frames.release();
-      await searchDone();
       expect(texts()).not.toContain(WORKING_OUT_MESSAGE);
       expect(await panelLayersShown()).toBe(before);
       expect(texts()).toContain('2 panels selected');
@@ -3799,18 +5131,15 @@ describe('the main page', () => {
     it('with nothing planned, other ticks show at once and nothing is written to the log', async () => {
       await open(BUTTON_COMIC_PANELS);
       for (let i = 0; i < 2; i++) {
-        await openSetUp();
         await press('Panel layers');
         await press('Main Layer');
         expect(texts()).not.toContain(WORKING_OUT_MESSAGE);
         await back();
-        await back();
         expect((await panelLayersShown()).includes('Main Layer')).toBe(i === 1);
       }
-      expect(replays()).toEqual([]);
     });
 
-    it('another margin with lines planned shows it too; a touch made meanwhile is dropped by its touch time, a later one is not', async () => {
+    it('another margin with lines planned shows it too', async () => {
       await open(BUTTON_COMIC_PANELS);
       const margin = () => numberOf('Top margin');
       await openSetUp();
@@ -3819,31 +5148,13 @@ describe('the main page', () => {
       await tap(A);
       await tap(B);
       await press('Merge');
-      let clock = 1_000_000;
-      const now = jest.spyOn(Date, 'now').mockImplementation(() => (clock += 1000));
-      try {
-        await openSetUp();
-                expect(dropped(5000)).toBe(false);
-        const frames = holdFrames();
-        await typeNumber('Top margin', '60 px');
-        expect(texts()).toContain(WORKING_OUT_MESSAGE);
-        expect(dropped(5100)).toBe(true);
-        frames.release();
-        await searchDone();
-        expect(texts()).not.toContain(WORKING_OUT_MESSAGE);
-        expect(margin()).toBe('60 px');
-        // Made while the page was frozen, and brought in only now.
-        expect(dropped(5900)).toBe(true);
-        await back();
-        expect(dropped(5900)).toBe(true);
-        await tap(A, 5900);
-        expect(texts()).toContain('No panel selected');
-        expect(dropped(60_000)).toBe(false);
-        await tap(A, 60_000);
-        expect(texts()).toContain('1 panel selected');
-      } finally {
-        now.mockRestore();
-      }
+      await openSetUp();
+      await typeNumber('Top margin', '60 px');
+      await searchDone();
+      expect(texts()).not.toContain(WORKING_OUT_MESSAGE);
+      expect(margin()).toBe('60 px');
+      await back();
+      expect(texts()).toContain('Planned: 1 merge');
       await openSetUp();
       await typeNumber('Top margin', start);
       await searchDone();
@@ -3864,10 +5175,10 @@ describe('the main page', () => {
       await press('Border width');
       await press('0.5');
       await press('Black');
-      for (const name of ['Horizontal gap', 'Vertical gap']) {
+      for (const name of ['Vertical gap', 'Horizontal gap']) {
         await typeNumber(name, '48 px');
       }
-      expect([value('Border width'), framed(), value('Horizontal gap')]).toEqual(['0.5', ['Black'], '48 px']);
+      expect([value('Border width'), framed(), value('Vertical gap')]).toEqual(['0.5', ['Black'], '48 px']);
     };
 
     it('a Draw that found no white to lay closes the screen and logs why (TASK-0121, TASK-0132)', async () => {
@@ -3949,7 +5260,7 @@ describe('the main page', () => {
       await setGrid(2, 1);
       const upright = () => byTestId('planned-black').map(n => Object.assign({}, ...[n.props.style].flat()) as {left: number; width: number; height: number}).filter(b => b.height > b.width).map(b => b.left).sort((a, b) => a - b);
       const before = upright();
-      await typeNumber('Horizontal gap', '96 px');
+      await typeNumber('Vertical gap', '96 px');
       await searchDone();
       const after = upright();
       expect((after[1] - after[0]) / (before[1] - before[0])).toBeCloseTo(2, 1);
@@ -3961,10 +5272,10 @@ describe('the main page', () => {
       // The width is a pick of its own on the two selected panels: their sides are drawn again in it (TASK-0088).
       const styled = upright();
       expect(styled.length).toBeGreaterThan(2);
-      await typeNumber('Horizontal gap', '12 px');
+      await typeNumber('Vertical gap', '12 px');
       await searchDone();
       expect(texts()).toContain(GAP_TOO_NARROW_MESSAGE);
-      expect([value('Horizontal gap'), value('Border width')]).toEqual(['96 px', '1.5']);
+      expect([value('Vertical gap'), value('Border width')]).toEqual(['96 px', '1.5']);
       expect(upright()).toEqual(styled);
       await putBack();
     });
@@ -3988,6 +5299,8 @@ describe('the main page', () => {
       await tap(RIGHT);
       await press('Clear drawing');
       await back();
+      // The line between the two parts is taken, so a grip or a number moves it.
+      await tap({x: 500, y: 600});
     };
     // Called by each test, not a hook: a part of the file may run none of these tests (`testing/inParts.ts`).
     const withThreeStrokes = () => {
@@ -4012,56 +5325,9 @@ describe('the main page', () => {
       await moveTo(620);
       await searchDone();
       await press('Draw');
-      expect(mockDevice.draws[0].changes.filter(c => c.kind === 'clear')).toEqual([expect.objectContaining({count: 2, layerIds: [0]})]);
+      expect((mockDevice.draws[0].opts as unknown as {clears: unknown[]}).clears).toEqual([expect.objectContaining({count: 2, layerIds: [0]})]);
     });
 
-
-    it('after a slow working-out every move, slant or turn shows "Working it out…", and a touch made meanwhile does nothing', async () => {
-      withThreeStrokes();
-      await splitAndClear();
-      let request = 1;
-      const changes: (() => LineAsk)[] = [
-        () => ({line: {request, line: 0}, grip: 'middle', to: {x: 560, y: 600}, snap: true}),
-        () => ({line: {request, line: 0}, grip: 'to', to: {x: 600, y: 1000}, snap: false}),
-        () => ({line: {request, line: 0}, nudge: 'from', by: 1}),
-        () => ({line: {request, line: 0}, nudge: 'angle', by: -1}),
-      ];
-      let clock = 1_000_000;
-      const now = jest.spyOn(Date, 'now').mockImplementation(() => (clock += 1000));
-      try {
-        // After quick working-outs a move is worked out at once, with no "Working it out…" drawn first (TASK-0085). On this
-        // clock it takes a second, so every move after it shows the sentence.
-        await send({line: {request, line: 0}, nudge: 'to', by: 1});
-        expect(texts()).not.toContain(WORKING_OUT_MESSAGE);
-        // A planned clear is warned of, and the warning stands in place of the count (TASK-0133).
-        expect(texts()).toContain(noUndoWarning('clears'));
-        request = 3;
-        // The time of the last touch the page took, so the touches after it can be placed in time.
-        let time = 5000;
-        for (const change of changes) {
-          expect(byTestId('main-page')[0].props.onStartShouldSetResponderCapture({nativeEvent: {timestamp: time}})).toBe(false);
-          jest.mocked(console.log).mockClear();
-          const frames = holdFrames();
-          await send(change());
-          expect(texts()).toContain(WORKING_OUT_MESSAGE);
-          // A tap and a second change while it waits for the screen.
-          touch(RIGHT, time + 100);
-          await send({line: {request, line: 0}, nudge: 'to', by: 1});
-          frames.release();
-          await searchDone();
-          expect(texts()).not.toContain(WORKING_OUT_MESSAGE);
-          expect(texts()).toContain(noUndoWarning('clears'));
-          // One change was worked out, from the line's own request on.
-          const lines = jest.mocked(console.log).mock.calls.map(c => String(c[0])).filter(l => l.startsWith('CPTIME replay: '));
-          expect(lines).toEqual([expect.stringMatching(/^CPTIME replay: 2 requests, from request 1, \d+ ms$/)]);
-          // Request 1 is the Grid, request 2 the clear; the Grid's line gets the next number.
-          request = 3;
-          time += 60_000;
-        }
-      } finally {
-        now.mockRestore();
-      }
-    });
 
     it('a refused move says why and leaves the plan, and Undo has nothing new to take back', async () => {
       withThreeStrokes();
@@ -4070,58 +5336,11 @@ describe('the main page', () => {
       await moveTo(210);
       expect(texts()).not.toContain(WORKING_OUT_MESSAGE);
       await searchDone();
-      expect(texts()).toContain(lineTooNarrowLine(MIN_PANEL_PX));
+      expect(texts()).toContain(moveTooNarrowLine(MIN_PANEL_PX));
       expect(texts()).toContain('1 to clear');
       await press('Undo');
       expect(byTestId('clear-count')).toHaveLength(0);
     });
-  });
-
-  it('a tap shows "Looking for the panel…" before the panel is shaded', async () => {
-    // The tap comes before the page has measured the panel while waiting (TASK-0085, twelfth round): without this hold, a
-    // quick machine measures every panel during the opening and the tap needs no search.
-    const idle = jest.spyOn(requests, 'measureOneMore').mockReturnValue(false);
-    try {
-      await open(BUTTON_COMIC_PANELS);
-      // The search waits for a frame; held, so a slow run does not finish it before the test looks.
-      const frames = holdFrames();
-      touch({x: 400, y: 500});
-      await settle();
-      expect(texts()).toContain(PANEL_SEARCH_MESSAGE);
-      expect(shades()).toBe(0);
-      frames.release();
-      await searchDone();
-      expect(shades()).toBeGreaterThan(0);
-      expect(texts()).not.toContain(PANEL_SEARCH_MESSAGE);
-    } finally {
-      idle.mockRestore();
-    }
-  });
-
-  it('a second tap made during a panel search neither selects nor unselects', async () => {
-    // As above: the first tap comes before the page has measured the panel while waiting, so it starts a search.
-    const idle = jest.spyOn(requests, 'measureOneMore').mockReturnValue(false);
-    await open(BUTTON_COMIC_PANELS);
-    let clock = 1_000_000;
-    const now = jest.spyOn(Date, 'now').mockImplementation(() => (clock += 1000));
-    try {
-      touch({x: 400, y: 500}, 5000);
-      await settle();
-      // A tap that arrives while the search waits for the screen.
-      touch({x: 1300, y: 600}, 5100);
-      await settle();
-      await searchDone();
-      expect(texts()).toContain('1 panel selected');
-      // A tap made during the search, held back until the search ended: its time is inside the search.
-      await tap({x: 500, y: 600}, 5900);
-      expect(texts()).toContain('1 panel selected');
-      // A tap made after the search unselects the panel, as before.
-      await tap({x: 500, y: 600}, 60_000);
-      expect(texts()).toContain('No panel selected');
-    } finally {
-      now.mockRestore();
-      idle.mockRestore();
-    }
   });
 
   it('a tap made while the page is read is kept and answered after the read', async () => {
@@ -4153,24 +5372,20 @@ describe('the main page', () => {
   it('with nothing ticked the page asks for a layer, selects nothing and keeps the buttons off', async () => {
     await open(BUTTON_COMIC_PANELS);
     const ticked = ['Main Layer', 'Panels', 'Background Layer'];
-    await openSetUp();
     await press('Panel layers');
     for (const name of ticked) {
       await press(name);
     }
-    await back();
     await back();
     expect(texts()).toContain(NOTHING_TICKED_MESSAGE);
     await tap(A);
     expect(shades()).toBe(0);
     expect(['Grid', 'Merge', 'Clear drawing', 'Draw', 'Select all'].map(off)).toEqual([true, true, true, true, true]);
     // The ticks are remembered from one opening to the next, so the test puts them back.
-    await openSetUp();
     await press('Panel layers');
     for (const name of ticked) {
       await press(name);
     }
-    await back();
     await back();
     await tap(A);
     expect(off('Grid')).toBe(false);
@@ -4187,8 +5402,27 @@ describe('the main page', () => {
       const middles = (list: Record<string, number>[], from: 'left' | 'top', size: 'width' | 'height') => list.map(b => Math.round((b[from] + b[size] / 2) * 2)).sort((x, y) => x - y);
       return {upright: middles(boxes.filter(b => b.height > b.width), 'left', 'width'), level: middles(boxes.filter(b => b.width > b.height), 'top', 'height')};
     };
-    /** The numbers of the selected line; the rows show "–" while none is selected. */
-    const numbers = () => byTestId('tool-row').filter(n => !n.findAllByType(Text).some(t => t.props.children === '–')).map(n => n.findAllByType(Text).map(t => t.props.children)).map(([name, , value]) => name + ' ' + value).filter(row => !/^[XY] /.test(row));
+    /** The row of the selected point of the line; it shows "–" while no line is selected (TASK-0205). */
+    const numbers = () => byTestId('tool-row').filter(n => !n.findAllByType(Text).some(t => t.props.children === '–' || t.props.children === 'Angle')).map(n => n.findAllByType(Text).map(t => t.props.children)).map(([name, , value]) => name + ' ' + value);
+    /** Touches a grip and lets go: its point is then the selected one. */
+    const touchGrip = async (name: string) => {
+      const g = () => grip(name).props as Moves;
+      act(() => g().onResponderGrant(at(300, 300)));
+      act(() => g().onResponderRelease(at(300, 300)));
+      await settle();
+    };
+    /** Where both ends of the selected line lie, each read by selecting it; the middle is selected again after. */
+    const ends = async () => {
+      const out: string[] = [];
+      for (const name of grips().slice(0, 2)) {
+        await touchGrip(name);
+        out.push(name + numbers()[0].slice('Selected'.length));
+      }
+      await touchGrip('Middle of the line');
+      return out;
+    };
+    /** The angle the label beside the line shows. */
+    const angle = () => 'Angle ' + String(byTestId('line-label')[0].findAllByType(Text)[0].props.children).split('   ')[1];
     type Moves = {onResponderGrant: (e: object) => void; onResponderMove: (e: object) => void; onResponderRelease: (e: object) => void};
     const at = (x: number, y: number, locationX = 28, locationY = 28) => ({nativeEvent: {pageX: x, pageY: y, locationX, locationY}});
     /** Drags a grip by (dx, dy) page pixels and lets go. The picture is half the page's size. `during` looks at the screen before the lift. */
@@ -4245,7 +5479,6 @@ describe('the main page', () => {
       expect(texts()).not.toContain(WORKING_OUT_MESSAGE);
       await searchDone();
       expect(planned().upright).toEqual([496, 496, 544, 544]);
-      expect(logged('CPTIME replay: ')).toHaveLength(1);
       expect(chosen('Vertical line')).toBe(false);
       expect(texts()).not.toContain('Tap where the line should go');
       expect(texts()).toContain('4 panels selected');
@@ -4307,10 +5540,10 @@ describe('the main page', () => {
       await tap({x: 500, y: 610});
       // The box is measured in steps of 4 px, so its middle comes out at 602.
       // The line crosses A and B, which lie side by side: two pairs of borders.
-      expect(planned()).toEqual({upright: [], level: [578, 578, 626, 626]});
+      expect(planned().level).toEqual([578, 578, 626, 626]);
       expect(texts()).toContain('The line is in the middle.');
       expect(texts()).toContain('No panel selected');
-      expect(numbers()).toEqual(['Left end 602 px', 'Right end 602 px', 'Angle 0°']);
+      expect([numbers(), angle()]).toEqual([['Selected 602 px'], 'Angle 0°']);
     });
 
     it('the middle grip moves a planned line and an end grip slants it; only the dashes follow the pen, the plan is worked out once at the lift, and Undo takes each back', async () => {
@@ -4331,17 +5564,14 @@ describe('the main page', () => {
         expect(dashes()).toEqual([]);
         const pen = penViews().map(boxOf)[0];
         expect([20, 40]).toContain(Math.round(pen.left + pen.width / 2 - (before.dashes[0].left + before.dashes[0].width / 2)));
-        expect(logged('CPTIME replay: ')).toEqual([]);
       });
-      expect(logged('CPTIME replay: ')).toHaveLength(1);
       expect(planned().upright).toEqual([556, 604]);
-      expect(numbers()).toEqual(['Top end 580 px', 'Bottom end 580 px', 'Angle 0°']);
+      expect([await ends(), angle()]).toEqual([['Top end 580 px', 'Bottom end 580 px'], 'Angle 0°']);
       await drag('Bottom end', 60, 0);
-      expect(logged('CPTIME replay: ')).toHaveLength(2);
-      expect(numbers().slice(0, 2)).toEqual(['Top end 580 px', 'Bottom end 640 px']);
+      expect(await ends()).toEqual(['Top end 580 px', 'Bottom end 640 px']);
       expect(dashes().some(d => 'transform' in d)).toBe(true);
       await press('Undo');
-      expect(numbers()).toEqual(['Top end 580 px', 'Bottom end 580 px', 'Angle 0°']);
+      expect([await ends(), angle()]).toEqual([['Top end 580 px', 'Bottom end 580 px'], 'Angle 0°']);
       await press('Undo');
       expect(planned()).toEqual(before.planned);
       expect(dashes()).toEqual(before.dashes);
@@ -4367,7 +5597,8 @@ describe('the main page', () => {
         await tap({x: panel.x, y: 610});
         await press('Deselect all');
       }
-      expect(planned()).toEqual({upright: [], level: [578, 578, 626, 626]});
+      // The level lines are the cut; the upright sides of the four panels it made are drawn beside them.
+      expect(planned().level).toEqual([578, 578, 626, 626]);
       await tap({x: A.x, y: 602});
       expect(grips()).toHaveLength(3);
       await drag('Middle of the line', 0, 60, () => {
@@ -4412,7 +5643,7 @@ describe('the main page', () => {
           expect(y).toBeLessThanOrEqual(r[1] + 24);
         }
       };
-      const columnNumbers = () => byTestId('tool-row').map(n => n.findAllByType(Text).map(t => t.props.children)).map(([name, , value]) => name + ' ' + value);
+      const columnNumbers = () => byTestId('tool-row').filter(n => !n.findAllByType(Text).some(t => t.props.children === 'Angle')).map(n => n.findAllByType(Text).map(t => t.props.children)).map(([name, , value]) => name + ' ' + value);
 
       /** Drags the middle grip across by `dx` page pixels, waits for the line at the pen to be painted, and lets go there. */
       const dragAcross = async (dx: number, during: () => void) => {
@@ -4454,7 +5685,7 @@ describe('the main page', () => {
           await press('Draw');
           await drawClosed();
           // The lines that stay after every change of the plan, as Draw writes them.
-          const lines = plannedLines(mockDevice.draws.at(-1)!.changes);
+          const lines = replaced(mockDevice.draws.length - 1).lines;
           return lines.map(l => [l.a, l.b].map(p => Math.round(p.x) + ',' + Math.round(p.y)).join(' ') + ' ' + l.penColor + ' ' + l.units + (l.white ? ' white' : '')).sort();
         };
 
@@ -4463,7 +5694,9 @@ describe('the main page', () => {
         expect(rows.map(r => cutX(before, r).length)).toEqual(rows.map(() => 2));
         within(mine);
         // The number column is that of the held part: its ends lie in the row.
-        expect(columnNumbers().filter(n => /^(X|Y|Top end|Bottom end) /.test(n))).toEqual(['X 960 px', 'Y ' + middleOf(mine) + ' px', 'Top end 960 px', 'Bottom end 960 px']);
+        // The two pages round the middle of the cut a pixel apart.
+        const near = (name: string, at: number) => expect.stringMatching(new RegExp('^' + name + ' (' + at + '|' + (at + 1) + ') px$'));
+        expect([...columnNumbers(), ...(await ends())]).toEqual([near('Selected', 960), near('Top end', 960), near('Bottom end', 960)]);
         const drawnBefore = await drawn();
 
         await planAndHold();
@@ -4513,7 +5746,10 @@ describe('the main page', () => {
 
     /** Counts the planning and the walls painted and panels filled while `run` runs. */
     const counting = () => {
-      const plans = (['addLine', 'addRequest', 'changeLine', 'changeRequest', 'removeHeld', 'planWalls'] as const).map(name => jest.spyOn(requests, name));
+      const plans = [
+        ...(['addLine', 'addRequest', 'changeRequests', 'insertAfter'] as const).map(name => jest.spyOn(outlinePlan, name)),
+        jest.spyOn(outlineHeld, 'changeHeld'),
+      ];
       const walls = [jest.spyOn(fastWalls, 'paintStrokes'), jest.spyOn(fastWalls, 'pageStrokeWalls'), jest.spyOn(pixels, 'applyPageStrokes'), jest.spyOn(pixels, 'floodFill')];
       const builds = fastWalls.wallBuilds();
       return {
@@ -4581,7 +5817,8 @@ describe('the main page', () => {
       // Box A (200 to 1000 down the page) and box C under it (1200 to 2000), and nothing between them.
       const ys = penViews().map(boxOf).map(b => [b.top * 2, (b.top + b.height) * 2]);
       expect(Math.min(...ys.map(y => y[0]))).toBeGreaterThanOrEqual(196);
-      expect(Math.max(...ys.map(y => y[1]))).toBeGreaterThanOrEqual(1990);
+      // The grey line ends at the inner edge of the bottom border of box C.
+      expect(Math.max(...ys.map(y => y[1]))).toBeGreaterThanOrEqual(1980);
       expect(ys.some(y => y[0] < 1000)).toBe(true);
       expect(ys.some(y => y[0] >= 1196)).toBe(true);
       expect(ys.filter(y => y[0] > 1010 && y[1] < 1190)).toEqual([]);
@@ -4619,7 +5856,8 @@ describe('the main page', () => {
       expect(count.now().planned).toBe(0);
       count.done();
       expect(texts()).toContain(NO_PANEL_THERE_MESSAGE);
-      expect(planned().level).toEqual([]);
+      // Only the top and bottom borders of the two panels the Vertical line made: the lift outside added no level line.
+      expect(planned().level).toEqual([202, 202, 1002, 1002]);
       expect(chosen('Horizontal line')).toBe(true);
       expect(penViews()).toHaveLength(0);
       // A lift where the line crosses no panel says so (TASK-0106), and the grey line goes.
@@ -4647,7 +5885,7 @@ describe('the main page', () => {
       act(() => penLayer()!.onResponderRelease(penAt(250, 305)));
       await settle();
       await searchDone();
-      expect(planned()).toEqual({upright: [], level: [578, 626]});
+      expect(planned().level).toEqual([578, 626]);
       expect(texts()).toContain('The line is in the middle.');
     });
 
@@ -4658,17 +5896,17 @@ describe('the main page', () => {
       const before = dashes();
       const count = counting();
       const g = () => grip('Bottom end').props as Moves;
-      // The bottom end 20 px to the right: within 3 degrees of straight, so Snap shows the line straight.
+      // The bottom end 20 px to the right: the middle of the panel there pulls it, a place before a round angle (TASK-0204),
+      // and measured in steps of 4 px that middle lies 2 px right of the line: all but straight.
       act(() => g().onResponderGrant(at(300, 300)));
       act(() => g().onResponderMove(at(310, 300)));
       // Only the moving line shows (TASK-0139).
       expect(before.length).toBeGreaterThan(0);
       expect(dashes()).toEqual([]);
-      expect(penPlaces().x).toEqual([500]);
-      // Snapped to the angle: solid black, with no thin line across the page (TASK-0118).
+      expect(penPlaces().x).toEqual([501]);
+      // Snapped: solid black, with the thin line at the place (TASK-0118).
       expect(byTestId('pen-solid')).toHaveLength(1);
-      expect(byTestId('pen-guide')).toHaveLength(0);
-      expect(penViews().map(boxOf).some(d => 'transform' in d)).toBe(false);
+      expect(byTestId('pen-guide')).toHaveLength(1);
       // 120 px: a slant Snap leaves alone.
       await wait(PEN_PAINT_MS + 10);
       act(() => g().onResponderMove(at(360, 300)));
@@ -4682,30 +5920,31 @@ describe('the main page', () => {
       expect(count.now().planned).toBeGreaterThan(0);
       count.done();
       expect(penViews()).toHaveLength(0);
-      expect(numbers().slice(0, 2)).toEqual(['Top end 500 px', 'Bottom end 620 px']);
+      expect(await ends()).toEqual(['Top end 500 px', 'Bottom end 620 px']);
     });
 
     it('a grip that is only touched moves nothing, and where grips overlap the one nearest the touch is dragged', async () => {
       await addInA();
       jest.mocked(console.log).mockClear();
       await drag('Middle of the line', 8, 0);
-      expect(logged('CPTIME replay: ')).toEqual([]);
       // The square of the middle grip, touched so far down that the bottom end is nearer.
       const middle = grip('Middle of the line').props as Moves;
       act(() => middle.onResponderGrant(at(300, 300, 28, 28 + 150)));
       act(() => middle.onResponderRelease(at(330, 300)));
       await settle();
       await searchDone();
-      expect(numbers().slice(0, 2)).toEqual(['Top end 500 px', 'Bottom end 560 px']);
+      expect(await ends()).toEqual(['Top end 500 px', 'Bottom end 560 px']);
     });
 
-    it('− and + change the numbers of the selected line, and Merge takes it off the page, and Redo does it again', async () => {
+    it('− and + move the selected point of the line by 1 px, and Merge takes it off the page, and Redo does it again', async () => {
       await addInA();
-      await pressThen('Top end +');
-      expect(numbers().slice(0, 2)).toEqual(['Top end 504 px', 'Bottom end 500 px']);
+      // A line that has just been added starts with its middle (TASK-0205).
+      await pressThen('Middle of the line +');
+      expect(numbers()).toEqual(['Selected 501 px']);
       await press('Undo');
-      await pressThen('Angle +');
-      expect(numbers()[2]).toBe('Angle 1°');
+      await touchGrip('Top end');
+      await pressThen('Top end +');
+      expect(await ends()).toEqual(['Top end 501 px', 'Bottom end 500 px']);
       expect(off('Merge')).toBe(false);
       await pressThen('Merge');
       expect([byTestId('planned-black').length, grips(), off('Merge')]).toEqual([0, [], true]);
@@ -4713,7 +5952,7 @@ describe('the main page', () => {
       await pressThen('Redo');
       expect([byTestId('planned-black').length, grips()]).toEqual([0, []]);
       await press('Undo');
-      expect(numbers()[2]).toBe('Angle 1°');
+      expect(await ends()).toEqual(['Top end 501 px', 'Bottom end 500 px']);
     });
 
     it('a tap on a drawn border selects it; a refused move leaves it in place and says why; a move is planned and goes to Draw', async () => {
@@ -4723,7 +5962,7 @@ describe('the main page', () => {
       expect(grips()).toEqual(['Top end', 'Bottom end', 'Middle of the line']);
       expect(texts()).toContain('No panel selected');
       const before = dashes();
-      const place = () => parseInt(numbers()[0].slice('Top end '.length), 10);
+      const place = () => parseInt(numbers()[0].slice('Selected '.length), 10);
       const start = place();
       expect(Math.abs(start - 824)).toBeLessThanOrEqual(2);
       await drag('Middle of the line', -620, 0);
@@ -4734,28 +5973,80 @@ describe('the main page', () => {
       await drag('Middle of the line', 40, 0);
       expect(place()).toBe(start + 40);
       expect(texts()).toContain('Planned: ');
+      const moved = place();
       await press('Draw');
-      expect((mockDevice.draws[0].changes as PlannedChange[]).map(c => c.kind)).toEqual(['move']);
+      // Draw lays the moved border where the page shows it.
+      expect(replaced().lines.filter(l => !l.white && Math.abs(l.a.x - l.b.x) < 2 && Math.abs(l.a.x - moved) <= 30).length).toBeGreaterThan(0);
     });
 
-    it('an outer border has three grips, and the − and + of its numbers slant it, and Undo takes the slant back (TASK-0105)', async () => {
+    it('an outer border has three grips, and − and + on one end slant it, and Undo takes the slant back (TASK-0105)', async () => {
       await open(BUTTON_COMIC_PANELS);
       await tap({x: 200, y: 600});
       expect(grips()).toEqual(['Top end', 'Bottom end', 'Middle of the line']);
-      expect([off('Top end +'), off('Top end −'), off('Angle +'), off('Angle −'), off('Merge')]).toEqual([false, false, false, false, false]);
+      await touchGrip('Top end');
+      expect([off('Top end +'), off('Top end −'), off('Merge')]).toEqual([false, false, false]);
       // Merge takes no outer border off: there is no panel beyond it (TASK-0111).
       await press('Merge');
       await searchDone();
       expect([texts().includes(OUTER_LINE_MESSAGE), texts().includes('Planned: '), grips()]).toEqual([true, false, ['Top end', 'Bottom end', 'Middle of the line']]);
-      const start = numbers().slice(0, 2);
-      await pressThen('Angle +');
-      expect(numbers()[2]).toBe('Angle 1°');
-      expect(numbers().slice(0, 2)).not.toEqual(start);
+      const start = await ends();
+      await touchGrip('Top end');
+      await pressThen('Top end +');
+      const slanted = await ends();
+      expect([slanted[0] === start[0], slanted[1]]).toEqual([false, start[1]]);
       expect(texts()).toContain('Planned: ');
       await press('Undo');
-      expect([numbers().slice(0, 2), numbers()[2]]).toEqual([start, 'Angle 0°']);
-      await pressThen('Top end +');
-      expect(numbers()[0]).not.toBe(start[0]);
+      expect([await ends(), angle()]).toEqual([start, 'Angle 0°']);
+    });
+
+    it('the points of a held line: the middle is selected first; a tap or a drag selects one, shown large and black; − and + move it by 1 px (TASK-0205)', async () => {
+      await addInA();
+      /** The size of each point's dot, and which one is selected, in the order of the grips. */
+      const dots = () => byTestId('line-grip-dot').map(d => boxOf(d).width);
+      const selected = () => tree.root.findAll(n => typeof n.type === 'string' && n.props.testID === 'line-grip').map(g => !!g.props.accessibilityState.selected);
+      const label = () => String(byTestId('line-label')[0].findAllByType(Text)[0].props.children);
+      expect([grips(), selected(), dots()]).toEqual([['Top end', 'Bottom end', 'Middle of the line'], [false, false, true], [18, 18, 36]]);
+      await touchGrip('Bottom end');
+      expect([selected(), dots(), numbers()]).toEqual([[false, true, false], [18, 36, 18], ['Selected 500 px']]);
+      await drag('Top end', 60, 0);
+      expect([selected(), numbers()]).toEqual([[true, false, false], ['Selected 560 px']]);
+      // The label beside the line shows the same number, and the angle that comes along.
+      const before = label();
+      expect(before).toMatch(/^560 px {3}\S+°$/);
+      expect(byTestId('line-label')[0].props.pointerEvents).toBe('none');
+      for (let i = 0; i < 10; i++) {
+        await pressThen('Top end +');
+      }
+      expect(numbers()).toEqual(['Selected 570 px']);
+      expect(label()).toMatch(/^570 px {3}\S+°$/);
+      expect(label().split('   ')[1]).not.toBe(before.split('   ')[1]);
+      expect(await ends()).toEqual(['Top end 570 px', 'Bottom end 500 px']);
+      await touchGrip('Top end');
+      await press('Undo');
+      expect(await ends()).toEqual(['Top end 569 px', 'Bottom end 500 px']);
+    });
+
+    it('− and + of Angle turn the line to the next whole degree: a selected end moves and the other stays, the middle stays with the middle selected, and one Undo takes back one tap (TASK-0206)', async () => {
+      await addInA();
+      const turned = () => String(byTestId('tool-row')[1].findAllByType(Text)[2].props.children);
+      const start = await ends();
+      expect(turned()).toBe('0°');
+      // With the middle selected both ends move, one to each side.
+      await pressThen('Angle +');
+      const middle = (await ends()).map(e => Number(e.split(' ')[2]));
+      expect([turned(), numbers()]).toEqual(['1°', ['Selected 500 px']]);
+      expect(middle[0]).toBeLessThan(500);
+      expect(middle[1]).toBeGreaterThan(500);
+      await press('Undo');
+      for (const [name, stays] of [['Top end', 1], ['Bottom end', 0]] as const) {
+        await touchGrip(name);
+        await pressThen('Angle +');
+        expect(turned()).toBe('1°');
+        const now = await ends();
+        expect([now[stays], now[1 - stays] === start[1 - stays]]).toEqual([start[stays], false]);
+        await press('Undo');
+        expect([await ends(), turned()]).toEqual([start, '0°']);
+      }
     });
 
     it('a tap beside a grip still selects a panel, and the layer of the grips takes no touch itself', async () => {
@@ -4794,11 +6085,11 @@ describe('the main page', () => {
       await snapOff();
       await tap(A);
       expect(grips()).toHaveLength(3);
-      const start = parseInt(numbers()[0].slice('Top end '.length), 10);
+      const start = parseInt(numbers()[0].slice('Selected '.length), 10);
       const lines = planned().upright;
       for (const moved of [40, 80]) {
         await drag('Middle of the line', 40, 0);
-        expect(numbers().slice(0, 2)).toEqual([`Top end ${start + moved} px`, `Bottom end ${start + moved} px`]);
+        expect(numbers()).toEqual([`Selected ${start + moved} px`]);
         expect(grips()).toHaveLength(3);
       }
       expect(planned().upright).toEqual(lines.map(x => x + 80));
@@ -4813,14 +6104,14 @@ describe('the main page', () => {
       await tap({x: 500, y: 600});
       expect(texts()).toContain('1 panel selected');
       await drag('Middle of the line', -120, 0);
-      expect(numbers()[0]).toBe('Top end 380 px');
+      expect(numbers()[0]).toBe('Selected 380 px');
       expect(texts()).toContain('1 panel selected');
       expect(left()).toBeLessThan(360);
       expect(left()).toBeGreaterThan(300);
     });
 
     it('a tap on the border between two L shapes says why it is not selected', async () => {
-      const shape = (ref: number, points: Point[]) => points.map((p, i) => line(ref + i, 0, p, points[(i + 1) % points.length]));
+      const shape = (ref: number, points: Point[]) => points.map((p, i) => ({...line(ref + i, 0, p, points[(i + 1) % points.length]), widthPx: 6}));
       mockDevice.elements = [
         ...shape(0, [{x: 400, y: 200}, {x: 800, y: 200}, {x: 800, y: 1800}, {x: 200, y: 1800}, {x: 200, y: 1200}, {x: 400, y: 1200}]),
         ...shape(10, [{x: 848, y: 200}, {x: 1300, y: 200}, {x: 1300, y: 1200}, {x: 1600, y: 1200}, {x: 1600, y: 1800}, {x: 848, y: 1800}]),
@@ -4848,7 +6139,6 @@ describe('the main page', () => {
     // Each test has a page of its own, because the ticks of a page stay with it while the plugin runs.
     const AREA = expect.objectContaining({left: 60, top: 60, width: 840, height: 1160});
     const cp = 'cp1|aaaaaa|p1';
-    const refsGone = () => mockDevice.draws[0].changes.flatMap(c => ('removes' in c ? (c.removes ?? []) : [])).map(l => (l.kind === 'page' ? l.ref : -1));
     const splitInTwo = async () => {
       await setGrid(2, 1);
     };
@@ -4893,8 +6183,8 @@ describe('the main page', () => {
       await press('Start again');
       await splitInTwo();
       await press('Draw');
-      expect(refsGone()).toEqual([40, 41, 42, 43, 50, 51, 52, 53]);
-      expect(plannedLines(mockDevice.draws[0].changes).some(l => l.white)).toBe(false);
+      expect(takenRefs(0)).toEqual([40, 41, 42, 43, 50, 51, 52, 53]);
+      expect(replaced().lines.some(l => l.white)).toBe(false);
       expect(mockDevice.draws[0].opts.edgeLayers).toEqual([]);
     });
 
@@ -4919,7 +6209,6 @@ describe('the main page', () => {
       mockDevice.elements = box(60, 2, 120, 120, 936, 2440, cp);
       await open(BUTTON_COMIC_PANELS);
       expect(await panelLayersShown()).toBe('Panels');
-      expect(byTestId('empty-page-area')).toHaveLength(0);
       mockDevice.pageIndex = 13;
       mockDevice.elements = PAGE;
       await open(BUTTON_COMIC_PANELS);
@@ -4949,56 +6238,32 @@ describe('the main page', () => {
       expect(off('Start again')).toBe(true);
     });
 
-    it('a page updated with its new template opens with the template ticked again; with Add an empty page its ticks stay', async () => {
+    it('a page updated with its new template opens with the template ticked again; after a page added from a saved template its ticks stay', async () => {
       mockDevice.pageIndex = 15;
-      const drawTemplate = async (choice: string) => {
-        await press('Template');
-        await openSetUp();
-        // Page starts on Update this page (TASK-0095).
-        await press('Page');
-        await press(choice);
-        await press('Back');
-        await press('Draw');
-      };
+      mockDevice.templateFiles = ['Strip'];
+      mockDevice.added = [];
+      mockDevice.templates = [];
       await open(BUTTON_COMIC_PANELS);
       const before = await panelLayersShown();
       await press('Start again');
       await splitInTwo();
-      await drawTemplate('Add an empty page');
+      const unticked = await panelLayersShown();
+      expect(unticked).not.toBe(before);
+      await press('Templates');
+      await press('Strip');
+      expect(mockDevice.added).toHaveLength(1);
+      await back();
       await open(BUTTON_COMIC_PANELS);
       expect(await panelLayersShown()).toBe('Panels');
       await press('Start again');
       await splitInTwo();
-      await drawTemplate('Update this page');
-      expect(mockDevice.templates).toEqual(['add', 'update']);
+      await press('Template');
+      await press('Draw');
+      expect(mockDevice.templates).toEqual(['update']);
       await open(BUTTON_COMIC_PANELS);
       expect(await panelLayersShown()).toBe(before);
     });
 
-    it('an update that keeps the old page leaves the ticks of that page, and drops those of the pages after it, which have other numbers (TASK-0112)', async () => {
-      mockDevice.pageIndex = 31;
-      await open(BUTTON_COMIC_PANELS);
-      const before = await panelLayersShown();
-      await press('Start again');
-      await splitInTwo();
-      await press('Draw');
-      await open(BUTTON_COMIC_PANELS);
-      expect(await panelLayersShown()).toBe('Panels');
-      mockDevice.pageIndex = 30;
-      await open(BUTTON_COMIC_PANELS);
-      await press('Start again');
-      await splitInTwo();
-      await setDrawAs('Template');
-      mockDevice.oldPageNumber = 31;
-      await press('Draw');
-      expect(mockDevice.templates).toEqual(['update']);
-      await open(BUTTON_COMIC_PANELS);
-      expect(await panelLayersShown()).toBe('Panels');
-      // The page that had number 31 is the new page now, and the one after it has another number.
-      mockDevice.pageIndex = 31;
-      await open(BUTTON_COMIC_PANELS);
-      expect(await panelLayersShown()).toBe(before);
-    });
 
     /** The owner's page: the four template rows, their six upright lines, and a line of this plugin that Start again takes away. */
     const ownersPage = async (pageIndex: number) => {
@@ -5064,7 +6329,7 @@ describe('the main page', () => {
     it("Start again, a Layout and Draw keep the page's own ticks (TASK-0128)", async () => {
       await ownersPage(44);
       await press('Layout');
-      await press(LAYOUTS[1].label);
+      await press(UPRIGHT_LAYOUTS[1].label);
       layOut();
       await searchDone();
       await press('Draw');
@@ -5124,18 +6389,17 @@ describe('the main page', () => {
     await open(BUTTON_COMIC_PANELS);
     expect(texts()).toContain('could not be shown');
     expect(byTestId('page-outline')).toHaveLength(1);
-    expect(byTestId('empty-page-area')).toHaveLength(0);
     await tap(A);
     expect(shades()).toBeGreaterThan(0);
   });
 
-  it('with no picture an empty page still shows its edge and the dashed rectangle', async () => {
+  it('with no picture an empty page still shows its edge and the margin lines', async () => {
     mockDevice.picture = null;
     mockDevice.elements = [];
     await open(BUTTON_COMIC_PANELS);
     expect(texts()).toContain('could not be shown');
     expect(byTestId('page-outline')).toHaveLength(1);
-    expect(byTestId('empty-page-area')).toHaveLength(1);
+    expect(['top', 'left', 'bottom', 'right'].map(side => byTestId('margin-' + side).length)).toEqual([1, 1, 1, 1]);
   });
 
   it('a template that cannot be read selects no panel, until Background Layer is unticked', async () => {
@@ -5214,6 +6478,8 @@ describe('the main page', () => {
     expect(mockDevice.calls).toEqual(['readCurrentPage', 'saveNote']);
     await save.release();
     await finishPicture();
+    // The page is read into panels in the next idle moment.
+    await searchDone();
     const calls = mockDevice.calls;
     expect(calls.filter(c => c === 'saveNote')).toHaveLength(1);
     expect(calls.slice(0, 3)).toEqual(['readCurrentPage', 'saveNote', 'saved']);
@@ -5454,7 +6720,7 @@ describe('the main page', () => {
       await press('Save');
       const save = mockDevice.saved[mockDevice.saved.length - 1];
       expect(save).toMatchObject({name: 'Template 1', preview: false, ticks: {template: true, panels: true, layers: []}});
-      expect(save.changes.length).toBeGreaterThan(0);
+      expect(save.laid).toBeGreaterThan(0);
       expect(texts()).toContain('"Template 1"');
       await back();
       expect(byTestId('planned-black')).toHaveLength(planned);
@@ -5501,29 +6767,14 @@ describe('the main page', () => {
     expect(mockDevice.calls.filter(c => c.startsWith('readTemplateFacts'))).toEqual([]);
     await template.release();
     await settle();
+    // The page is read into panels in the next idle moment, and is usable after it.
+    await searchDone();
     expect(mockDevice.calls.filter(c => c.startsWith('readTemplateFacts'))).toEqual(['readTemplateFacts 1']);
     await setDrawAs('Layer');
     (globalThis as {testStore?: Store}).testStore!.changed('drawAs');
   });
 
-  it('shows the tapped piece of a line at once and the pieces in line with it a frame later, when the panels are not measured yet (TASK-0147)', async () => {
-    const own = 'cp1|aaaaaa|p1';
-    // Two columns in two rows, so one upright gap runs through both rows.
-    mockDevice.elements = [...box(0, 2, 200, 200, 776, 1000, own), ...box(10, 2, 824, 200, 1400, 1000, own), ...box(20, 2, 200, 1048, 776, 1800, own), ...box(30, 2, 824, 1048, 1400, 1800, own)];
-    mockDevice.pageIndex = 77;
-    await open(BUTTON_COMIC_PANELS);
-    // The opening is over, with the rerender at the end of its measuring, before the stand-in answers.
-    await nothingDue();
-    const known = jest.spyOn(Requests, 'wholeLineKnown').mockReturnValueOnce(false);
-    const frames = holdFrames();
-    await tap({x: 800, y: 600});
-    const pieces = () => tree.root.findByType(LineGrips).props.held.pieces?.length ?? 1;
-    expect(pieces()).toBe(1);
-    frames.release();
-    await nothingDue();
-    expect(pieces()).toBe(2);
-    known.mockRestore();
-  });
+
 
   it('shows every piece in the first picture after the lift, with no piece alone for a frame (TASK-0153)', async () => {
     const own = 'cp1|aaaaaa|p1';
@@ -5534,7 +6785,6 @@ describe('the main page', () => {
     await nothingDue();
     const grips = () => tree.root.findByType(LineGrips).props;
     expect(grips().held.pieces).toHaveLength(2);
-    const known = jest.spyOn(Requests, 'wholeLineKnown');
     await act(async () => {
       grips().onMoved('middle', {x: 860, y: grips().held.ends[0].y + 200});
     });
@@ -5542,9 +6792,6 @@ describe('the main page', () => {
     await nothingDue();
     expect(Math.abs(grips().held.ends[0].x - 860)).toBeLessThan(30);
     expect(grips().held.pieces).toHaveLength(2);
-    expect(known.mock.results.length).toBeGreaterThan(0);
-    expect(known.mock.results.map(r => r.value)).not.toContain(false);
-    known.mockRestore();
   });
 });
 

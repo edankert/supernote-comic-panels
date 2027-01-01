@@ -5,6 +5,7 @@
  * (`inkMapFromRaw` at one cell per pixel, then `templateWalls`), and asks which cells are walls and what a tap finds.
  * "Today" is the read before this task: every ink pixel pooled into 4 px cells (`poolCells`).
  */
+import {firstDifference} from '../testing/bothWays';
 import {areaOf, recountClears, removalNumbers, sortPage, toItem, type Item, type RawElement} from '../src/clear';
 import {EMPTY_PAGE_MARGIN, clearPanels, emptyPageArea, emptyPagePanel, panelAtPoint, planSplit, type ClearChange, type LineChange, type SelectedPanel} from '../src/edits';
 import type {Point, Rect} from '../src/geometry';
@@ -99,7 +100,7 @@ describe('a panel template with borders 8 and 9 px thick', () => {
   );
   it('keeps every wall cell under the borders', () => {
     expect(wallCount(t.walls)).toBeGreaterThan(1000);
-    expect(Array.from(t.walls.cells)).toEqual(Array.from(t.today.cells));
+    expect(firstDifference(t.walls.cells, t.today.cells)).toBeNull();
   });
   it('finds the same three panels as today, and the page is not empty', () => {
     for (const p of [{x: 400, y: 500}, {x: 1000, y: 500}, {x: 700, y: 1300}]) {
@@ -170,7 +171,7 @@ describe('a ruled page with 4 px rulings', () => {
     }),
   );
   it('keeps the rulings as walls, so a tap finds the strip between two rulings, as today', () => {
-    expect(Array.from(t.walls.cells)).toEqual(Array.from(t.today.cells));
+    expect(firstDifference(t.walls.cells, t.today.cells)).toBeNull();
     const strip = findPanel(t.walls, {x: 700, y: 900});
     expect(strip.kind).toBe('panel');
     expect(strip).toEqual(findPanel(t.today, {x: 700, y: 900}));
@@ -267,7 +268,7 @@ describe('the pixels trueBorder reads', () => {
       }, size),
       size,
     );
-    expect(Array.from(t.walls.cells)).toEqual(Array.from(t.today.cells));
+    expect(firstDifference(t.walls.cells, t.today.cells)).toBeNull();
     const ink = inkPixelsFromGrid(t.fine);
     const plan = (walls: CellGrid) => {
       const panel = panelAtPoint(walls, size, MARGIN, {x: 900, y: 1000}) as SelectedPanel;

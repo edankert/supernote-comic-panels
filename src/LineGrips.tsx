@@ -9,10 +9,12 @@
  */
 
 import React, {useEffect, useImperativeHandle, useRef, useState, type Ref} from 'react';
-import {StyleSheet, View, type GestureResponderEvent} from 'react-native';
+import {StyleSheet, View, type GestureResponderEvent, useWindowDimensions} from 'react-native';
 import {heldMiddle, heldNumbers, partOfLine, type HeldLine, type LineGrip} from './edits';
 import type {Point, Rect, Size} from './geometry';
-import {gripAtPen, guideLine, penReadout, type HeldTargets, type PenShown} from './lineAtPen';
+import {gripAtPen, guideLine, penReadout, type HeldTargets, type Mark, type PenShown} from './lineAtPen';
+import {LineLabel, type LabelData, type LabelHandle} from './LineLabel';
+import {SnapMarks, SnapRings} from './SnapMarks';
 import {GRIP_NAMES} from './plan';
 
 /** Snap: on until the user turns it off (TASK-0038), and kept for as long as the plugin runs. */
@@ -30,6 +32,8 @@ const DRAG_MIN = 8;
 /** The square round a handle that takes a touch, and the round dot drawn in it, in screen units. */
 const HANDLE_TOUCH = 56;
 const HANDLE_DOT = 36;
+/** The open circle of a point that is not selected. */
+const OPEN_DOT = 18;
 /**
  * The dashed line along the middle of a selected line's gap, in screen units: each dash 12 long and 4 wide, 8 apart. It
  * is on the screen only; Draw puts nothing of it on the note (TASK-0036).
@@ -81,6 +85,10 @@ function dashStyles(a: Point, b: Point, dash: {length: number; space: number; wi
   const out: object[] = [];
   for (let s = 0; s < length; s += dash.length + dash.space) {
     const e = Math.min(length, s + dash.length);
+    // A last stub shorter than the line is wide looks like a speck, as in the gap between two rows (TASK-0207).
+    if (s > 0 && e - s < dash.width) {
+      break;
+    }
     const p = {x: a.x + ux * s, y: a.y + uy * s};
     const q = {x: a.x + ux * e, y: a.y + uy * e};
     if (ux === 0) {
@@ -109,15 +117,17 @@ type HandleMoves = {
 };
 
 /**
- * A round handle: filled black with a white ring. It takes the touch from the picture under it, so a drag moves the
- * grip of the selected line it stands for.
+ * A round handle: the selected one large and filled black with a white ring, the others small open circles (TASK-0205). All
+ * take a touch over the same square. It takes the touch from the picture under it, so a drag moves
+ * the grip of the selected line it stands for.
  */
-function RoundGrip({label, at, moves}: {label: string; at: Point; moves: HandleMoves}): React.JSX.Element {
+function RoundGrip({label, selected, at, moves}: {label: string; selected: boolean; at: Point; moves: HandleMoves}): React.JSX.Element {
   const point = (e: GestureResponderEvent) => [e.nativeEvent.pageX, e.nativeEvent.pageY] as const;
   return (
     <View
       testID="line-grip"
       accessibilityLabel={label}
+      accessibilityState={{selected}}
       onStartShouldSetResponder={() => true}
       onMoveShouldSetResponder={() => true}
       onResponderTerminationRequest={() => false}
@@ -130,7 +140,7 @@ function RoundGrip({label, at, moves}: {label: string; at: Point; moves: HandleM
       onResponderRelease={e => moves.onRelease(...point(e))}
       onResponderTerminate={moves.onCancel}
       style={[styles.at, styles.handle, {left: at.x - HANDLE_TOUCH / 2, top: at.y - HANDLE_TOUCH / 2}]}>
-      <View pointerEvents="none" style={styles.handleDot} />
+      <View testID="line-grip-dot" pointerEvents="none" style={selected ? styles.handleDot : styles.openDot} />
     </View>
   );
 }
@@ -307,7 +317,9 @@ function sameOnScreen(a: PenShown | null, b: PenShown | null, scale: number): bo
   }
   const near = (p: Point, q: Point) => Math.round(p.x * scale) === Math.round(q.x * scale) && Math.round(p.y * scale) === Math.round(q.y * scale);
   const same = (p: PenSegments, q: PenSegments) => p.length === q.length && p.every((s, i) => near(s[0], q[i][0]) && near(s[1], q[i][1]));
-  return a.black === b.black && same(a.segments, b.segments) && same(a.guide ? [a.guide] : [], b.guide ? [b.guide] : []);
+  const places = (l: PenShown) => [(l.rings ?? []).map((p): [Point, Point] => [p, p]), (l.marks ?? []).map((m): [Point, Point] => [m.at, m.at])];
+  const [ofA, ofB] = [places(a), places(b)];
+  return a.black === b.black && same(a.segments, b.segments) && same(a.guide ? [a.guide] : [], b.guide ? [b.guide] : []) && ofA.every((list, i) => same(list, ofB[i]));
 }
 
 /**
@@ -380,7 +392,9 @@ export function PenDashes({scale, working, ref}: {scale: number; working: boolea
   return (
     <View testID="pen-line" pointerEvents="none" style={styles.layer}>
       {line?.guide ? views(line.guide, GUIDE, 'pen-guide', styles.dash, 'guide') : null}
+      {line?.marks ? <SnapMarks marks={line.marks} scale={scale} /> : null}
       {(line?.segments ?? []).flatMap((s, n) => (line?.black ? views(s, SNAPPED, 'pen-solid', styles.dash, 's' + n) : views(s, PEN_DASH, 'pen-dash', styles.penDash, 'd' + n)))}
+      {line?.rings ? <SnapRings rings={line.rings} scale={scale} /> : null}
     </View>
   );
 }
@@ -399,6 +413,11 @@ export type LineGripsProps = {
   snap: boolean;
   /** Where Snap may put the line while its middle grip is dragged (`heldSnapTargets`); null or left out shows it at the pen. */
   targets?: HeldTargets | null;
+  /** False while the page is not measured, so no place is marked yet. */
+  marks?: boolean;
+  /** The selected point of the line (TASK-0205), and a tap or a drag on another one. */
+  point?: LineGrip;
+  onPoint?: (grip: LineGrip) => void;
   /** The shade of the selected panels, in page pixels, so the old place of a dragged line can look like them. */
   shades?: Rect[];
   /** A grip was let go at a page point, once per drag. False when the drag was dropped and nothing will change. */
@@ -409,7 +428,27 @@ export type LineGripsProps = {
  * The selected line over a picture that takes taps: a layer that takes touches on the grips alone, so a tap beside them
  * reaches the picture. Where the touch squares of two grips overlap, the grip nearest the touch is dragged.
  */
-export function LineGrips({held, page, scale, slants, working, snap, targets, shades = [], onMoved}: LineGripsProps): React.JSX.Element {
+export function LineGrips({held, page, scale, slants, working, snap, targets, marks = true, point = 'middle', onPoint, shades = [], onMoved}: LineGripsProps): React.JSX.Element {
+  const label = useRef<LabelHandle>(null);
+  /** The grip that is dragged, once it moves; its places are marked. */
+  const [dragged, setDragged] = useState<LineGrip | null>(null);
+  /** Whether Snap holds the line at rest: it took it where the last drag let it go. */
+  const [kept, setKept] = useState<{held: HeldLine; black: boolean}>({held, black: false});
+  /** What the pen showed last, and what was let go, for the line that comes back. */
+  const shownByPen = useRef<LabelData | null>(null);
+  const letGo = useRef<LabelData | null>(null);
+  if (kept.held !== held) {
+    const was = letGo.current;
+    letGo.current = null;
+    const there = !!was && [0, 1].every(i => Math.abs(was.ends[i].x - held.ends[i].x) <= 1 && Math.abs(was.ends[i].y - held.ends[i].y) <= 1);
+    setKept({held, black: there && was!.black});
+  }
+  const places: Mark[] = !marks || !snap ? [] : targets?.marks?.(dragged) ?? [];
+  const stop = () => {
+    label.current?.show(null);
+    shownByPen.current = null;
+    setDragged(null);
+  };
   /** What is drawn dashed: each piece of a line held as one, or the line itself. */
   const pieces = held.pieces ?? [held];
   const pen = useRef<PenHandle>(null);
@@ -421,39 +460,51 @@ export function LineGrips({held, page, scale, slants, working, snap, targets, sh
     if (away && (away.held !== held || (away.lifted && !working))) {
       setAway(null);
       penReadout.set(null);
+      stop();
     }
   }, [away, held, working]);
   useEffect(() => () => penReadout.set(null), []);
-  /** The drag now: its grip, where the finger went down on the screen, and whether it moved far enough to be a drag. */
-  const drag = useRef<{grip: LineGrip; x: number; y: number; moved: boolean} | null>(null);
-  const places: Record<LineGrip, Point> = {from: held.ends[0], middle: heldMiddle(held), to: held.ends[1]};
+  /**
+   * The drag now: its grip, where the finger went down on the screen, whether it moved far enough to be a drag, and how wide
+   * the window was: a drag the tablet was turned under moves nothing (TASK-0184).
+   */
+  const drag = useRef<{grip: LineGrip; x: number; y: number; moved: boolean; window: number} | null>(null);
+  const windowWidth = useWindowDimensions().width;
+  const gripPlaces: Record<LineGrip, Point> = {from: held.ends[0], middle: heldMiddle(held), to: held.ends[1]};
   const grips: LineGrip[] = slants ? ['from', 'to', 'middle'] : ['middle'];
+  /** The point that shows as selected: the one the pen drags, else the one chosen; a line that cannot slant has its middle. */
+  const chosen: LineGrip = dragged ?? (grips.includes(point) ? point : 'middle');
 
   const nearest = (touch: Point): LineGrip => {
-    const far = (g: LineGrip) => Math.hypot(places[g].x * scale - touch.x, places[g].y * scale - touch.y);
+    const far = (g: LineGrip) => Math.hypot(gripPlaces[g].x * scale - touch.x, gripPlaces[g].y * scale - touch.y);
     return grips.reduce((best, g) => (far(g) < far(best) ? g : best));
   };
   /** The page point the grip lies on with the finger here: it moves as far as the finger did, and never off the page. */
   const gripAt = (grip: LineGrip, x: number, y: number, from: {x: number; y: number}): Point => ({
-    x: Math.min(page.width, Math.max(0, places[grip].x + (x - from.x) / scale)),
-    y: Math.min(page.height, Math.max(0, places[grip].y + (y - from.y) / scale)),
+    x: Math.min(page.width, Math.max(0, gripPlaces[grip].x + (x - from.x) / scale)),
+    y: Math.min(page.height, Math.max(0, gripPlaces[grip].y + (y - from.y) / scale)),
   });
   const follow = (x: number, y: number, last = false) => {
     const now = drag.current;
-    if (!now) {
+    if (!now || now.window !== windowWidth) {
       return;
     }
     now.moved = now.moved || Math.hypot(x - now.x, y - now.y) >= DRAG_MIN;
     if (now.moved) {
       if (!hidden) {
         setAway({held, lifted: false});
+        setDragged(now.grip);
       }
       const at = gripAt(now.grip, x, y, now);
       // Arithmetic on the line, turned to Snap's angle for an end grip, and Snap's targets of the kept outlines for the middle grip.
       pen.current?.follow(() => {
-        const {line, snapped, degrees, guide, across, name} = gripAtPen(held, now.grip, at, snap, targets ?? null);
+        const {line, snapped, degrees, guide, across, ring} = gripAtPen(held, now.grip, at, snap, targets ?? null);
         const ends: [Point, Point] = [line.a, line.b];
-        penReadout.set({direction: held.direction, ends, degrees: heldNumbers({...held, ends}).degrees, name: name ?? null});
+        const turned = heldNumbers({...held, ends}).degrees;
+        penReadout.set({direction: held.direction, ends, point: now.grip});
+        const anchor = now.grip === 'from' ? line.a : now.grip === 'to' ? line.b : heldMiddle({...held, ends});
+        shownByPen.current = {direction: held.direction, ends, degrees: turned, grip: now.grip, anchor, black: snapped !== null || degrees !== null};
+        label.current?.show(shownByPen.current);
         // Each piece of a line held as one shows its own new place (TASK-0107, TASK-0147): moved as far across as the
         // whole line, or its own part of the turned line.
         const by = {x: line.a.x - held.ends[0].x, y: line.a.y - held.ends[0].y};
@@ -469,30 +520,45 @@ export function LineGrips({held, page, scale, slants, working, snap, targets, sh
           segments: held.pieces ? held.pieces.map(segmentOf) : [[line.a, line.b] as [Point, Point]],
           black: snapped !== null || degrees !== null,
           guide: across ?? (guide === undefined ? null : guideLine(held.direction, guide, page)),
+          rings: marks ? ring : undefined,
         };
       }, last);
     }
   };
   const movesOf = (grip: LineGrip): HandleMoves => ({
     onGrant: (x, y, inside) => {
-      const corner = {x: places[grip].x * scale - HANDLE_TOUCH / 2, y: places[grip].y * scale - HANDLE_TOUCH / 2};
-      drag.current = {grip: nearest({x: corner.x + inside.x, y: corner.y + inside.y}), x, y, moved: false};
+      const corner = {x: gripPlaces[grip].x * scale - HANDLE_TOUCH / 2, y: gripPlaces[grip].y * scale - HANDLE_TOUCH / 2};
+      drag.current = {grip: nearest({x: corner.x + inside.x, y: corner.y + inside.y}), x, y, moved: false, window: windowWidth};
     },
     onMove: follow,
     onRelease: (x, y) => {
       follow(x, y, true);
       const now = drag.current;
       drag.current = null;
+      if (now && now.window !== windowWidth) {
+        pen.current?.clear();
+        setAway(null);
+        penReadout.set(null);
+        stop();
+        return;
+      }
+      if (now) {
+        // A tap on a point selects it, and so does a drag.
+        onPoint?.(now.grip);
+      }
       if (!now?.moved) {
         return;
       }
       // The grey line stays where the pen lifted while the move is worked out, and goes once it is.
       pen.current?.lifted();
       setAway({held, lifted: true});
+      letGo.current = shownByPen.current;
       if (onMoved(now.grip, gripAt(now.grip, x, y, now)) === false) {
+        letGo.current = null;
         pen.current?.clear();
         setAway(null);
         penReadout.set(null);
+        stop();
       }
     },
     onCancel: () => {
@@ -500,19 +566,24 @@ export function LineGrips({held, page, scale, slants, working, snap, targets, sh
       pen.current?.clear();
       setAway(null);
       penReadout.set(null);
+      stop();
     },
   });
+  const restAt = gripPlaces[chosen];
+  const rest: LabelData = {direction: held.direction, ends: held.ends, degrees: heldNumbers(held).degrees, grip: chosen, anchor: restAt, black: kept.black};
   return (
     <>
       {hidden
         ? (held.run ? [held.run] : pieces).map((piece, i) => <OldPlace key={i} held={piece} scale={scale} shades={shades} />)
         : pieces.map((piece, i) => <DashedLine key={i} held={piece} scale={scale} />)}
+      <SnapMarks marks={places} scale={scale} />
       <PenDashes ref={pen} scale={scale} working={working} />
       <View testID="line-grips" pointerEvents="box-none" style={styles.layer}>
         {grips.map(g => (
-          <RoundGrip key={g} label={GRIP_NAMES[held.direction][g]} at={{x: places[g].x * scale, y: places[g].y * scale}} moves={movesOf(g)} />
+          <RoundGrip key={g} label={GRIP_NAMES[held.direction][g]} selected={g === chosen} at={{x: gripPlaces[g].x * scale, y: gripPlaces[g].y * scale}} moves={movesOf(g)} />
         ))}
       </View>
+      <LineLabel ref={label} rest={rest} page={page} scale={scale} />
     </>
   );
 }
@@ -525,5 +596,6 @@ const styles = StyleSheet.create({
   oldShade: {backgroundColor: SHADED_WHITE},
   penDash: {backgroundColor: '#808080'},
   handle: {width: HANDLE_TOUCH, height: HANDLE_TOUCH, alignItems: 'center', justifyContent: 'center'},
+  openDot: {width: OPEN_DOT, height: OPEN_DOT, borderRadius: OPEN_DOT / 2, borderWidth: 3, borderColor: '#000000', backgroundColor: '#ffffff'},
   handleDot: {width: HANDLE_DOT, height: HANDLE_DOT, borderRadius: HANDLE_DOT / 2, borderWidth: 3, borderColor: '#ffffff', backgroundColor: '#000000'},
 });

@@ -22,6 +22,18 @@ class InkCellsTest {
   }
 
   @Test
+  fun thePluginsTwoGreysAreInkOnlyWhenExactAndOpaque() {
+    assertTrue(InkCells.isInk(argb(255, 157, 157, 157)))
+    assertTrue(InkCells.isInk(argb(255, 201, 201, 201)))
+    assertFalse(InkCells.isInk(argb(254, 157, 157, 157)))
+    assertFalse(InkCells.isInk(argb(255, 200, 200, 200)))
+    assertFalse(InkCells.isInk(argb(255, 202, 201, 201)))
+    val bytes = ByteArray(1)
+    assertTrue(InkCells.packGrey(intArrayOf(argb(255, 157, 157, 157), argb(255, 0, 0, 0), argb(255, 201, 201, 201)), 3, 0, 1, InkCells.LIGHT_GREY, bytes))
+    assertEquals(4.toByte(), bytes[0])
+  }
+
+  @Test
   fun inkRuleAtAlphaEdge() {
     assertFalse(InkCells.isInk(argb(128, 0, 0, 0)))
     assertTrue(InkCells.isInk(argb(129, 0, 0, 0)))

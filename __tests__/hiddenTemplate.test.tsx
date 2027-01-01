@@ -3,8 +3,9 @@
  * says. No Supernote is needed. That a Supernote reports the Background Layer as hidden has not been seen on one.
  */
 import React from 'react';
-import {Image, Pressable, Text, TextInput, View} from 'react-native';
+import {Image, Pressable, Text, View} from 'react-native';
 import TestRenderer, {act} from 'react-test-renderer';
+import {openField} from '../testing/fields';
 
 let mockPress: ((e: {id: number}) => void) | null = null;
 const mockDevice = {
@@ -50,7 +51,6 @@ jest.mock('../src/supernote', () => {
     closeScreen: async () => {},
     takeUnfinishedRun: async () => null,
     showScreen: async () => true,
-    readKeyWordCount: async () => 0,
     readCurrentPage: async () => ({filePath: '/Note/a.note', page: 0, size: {width: 1920, height: 2560}}),
     readLassoBox: async () => null,
     saveNote: async () => {},
@@ -64,15 +64,15 @@ jest.mock('../src/supernote', () => {
     readPageElements: async () => lines().map((el, ref) => ({ref, el, points: el.geometry.points, white: false, order: ref, straight: true, widthPx: 6})),
     makePagePicture: async () => 'file:///page.png',
     readTemplateMap: async () => ({map: emptyGrid({width: 1920, height: 2560}), pixels: {ink: () => false}, note: null, timings: null}),
-    readTemplateFacts: async () => ({items: [], keyWords: 0, templateName: mockDevice.templateName}),
+    readTemplateFacts: async () => ({items: [], noteRefusal: null, templateName: mockDevice.templateName}),
   };
 });
 
 import App from '../App';
 import {BUTTON_COMIC_PANELS} from '../src/buttons';
 import {EMPTY_LAYER_NAME_MESSAGE, HIDDEN_TEMPLATE_MESSAGE} from '../src/plan';
-import {HIDDEN_TEMPLATE_REFUSAL} from '../src/template';
-import {LAYER_ROW_OFF_SENTENCE, LAYER_ROW_SENTENCE} from '../src/MainLayout';
+import {HIDDEN_BACKGROUND_LINE} from '../src/template';
+import {LAYER_ROW_OFF_SENTENCE} from '../src/MainLayout';
 
 let tree: TestRenderer.ReactTestRenderer;
 const logs: string[] = [];
@@ -118,18 +118,23 @@ const band = () =>
     .findAllByType(Text)
     .map(t => [t.props.children].flat().join(''))
     .join(' ');
+/** The ticked layers, as the list behind the row "Panel layers" shows them, the template first. */
 const ticked = async () => {
-  await press('Page set-up');
-  const shown = tree.root.findAll(n => n.props.testID === 'panel-layers-value' && typeof n.type === 'string')[0].props.children as string;
+  await press('Panel layers');
+  const named = (n: {type: unknown}, name: string) => typeof n.type === 'function' && (n.type as {name?: string}).name === name;
+  const shown = tree.root
+    .findAll(n => named(n, 'SettingRow'))
+    .filter(row => row.findAll(n => named(n, 'TickBox'))[0]?.props.ticked)
+    .map(row => row.props.name as string)
+    .sort((a, b) => Number(b === 'Background Layer') - Number(a === 'Background Layer'))
+    .join(', ');
   await press('Back');
   layOut();
   return shown;
 };
 const tick = async (name: string) => {
-  await press('Page set-up');
   await press('Panel layers');
   await press(name);
-  await press('Back');
   await press('Back');
   layOut();
 };
@@ -208,21 +213,22 @@ describe('"Template" with the Background Layer hidden', () => {
   });
   afterAll(() => act(() => tree.unmount()));
 
-  it('says before Draw that the layer is hidden, and Draw on layer is on', async () => {
+  it('says before Draw that the layer is hidden, and Draw stays on (TASK-0197)', async () => {
     Object.assign(mockDevice, {background: false, boxed: true, templateName: 'ruled'});
     await open();
-    expect(band()).toContain(HIDDEN_TEMPLATE_REFUSAL);
+    expect(band()).toContain(HIDDEN_BACKGROUND_LINE);
+    expect(HIDDEN_BACKGROUND_LINE).toBe('The Background Layer is hidden. Show it to see the panels.');
     expect(band()).not.toContain('Add an empty page');
-    expect(texts()).toContain(LAYER_ROW_SENTENCE);
+    expect(isOn('Draw')).toBe(true);
   });
 
-  it('is not said for a plain white template, nor with the layer shown', async () => {
+  it('is said for a plain white template too, and not with the layer shown', async () => {
     Object.assign(mockDevice, {background: false, boxed: true, templateName: 'style_white'});
     await open();
-    expect(band()).not.toContain(HIDDEN_TEMPLATE_REFUSAL);
+    expect(band()).toContain(HIDDEN_BACKGROUND_LINE);
     Object.assign(mockDevice, {background: true, templateName: 'ruled'});
     await open();
-    expect(band()).not.toContain(HIDDEN_TEMPLATE_REFUSAL);
+    expect(band()).not.toContain(HIDDEN_BACKGROUND_LINE);
   });
 });
 
@@ -236,7 +242,8 @@ describe('an empty name for a new layer, with "Template"', () => {
     await press('Layer');
     await press('Draw on layer');
     await press('+ New layer');
-    await act(async () => tree.root.findByType(TextInput).props.onChangeText(''));
+    const name = openField(tree.root, 'Layer name');
+    await act(async () => name.props.onChangeText(''));
     await press('Back');
     layOut();
     await press('Template');
@@ -249,10 +256,10 @@ describe('an empty name for a new layer, with "Template"', () => {
     expect(texts()).toContain(LAYER_ROW_OFF_SENTENCE);
   });
 
-  it('keeps Draw on layer on when Draw has lines to draw first, so the name can be given', async () => {
+  it('asks for no name after Start again either, since no line is drawn (TASK-0197)', async () => {
     await press('Start again');
-    expect(isOn('Draw')).toBe(false);
-    expect(band()).toContain(EMPTY_LAYER_NAME_MESSAGE);
-    expect(texts()).toContain(LAYER_ROW_SENTENCE);
+    expect(isOn('Draw')).toBe(true);
+    expect(band()).not.toContain(EMPTY_LAYER_NAME_MESSAGE);
+    expect(texts()).toContain(LAYER_ROW_OFF_SENTENCE);
   });
 });

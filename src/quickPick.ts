@@ -4,6 +4,7 @@
  * lost. It has no device calls.
  */
 import {useEffect, useRef, useState} from 'react';
+import {unstable_batchedUpdates} from 'react-native';
 import {commitTypedNumber} from './NumberField';
 
 /** The pause after the last tap on − or + before the change is planned. */
@@ -33,7 +34,8 @@ export function useQuickPick<K>(apply: (way: K, px: number) => void, running: ()
   };
   const start = () => {
     stop();
-    timer.current = setTimeout(() => flush(), QUICK_PICK_PAUSE_MS);
+    // A timer is no tap handler: unbatched, every value the pick sets draws the whole page at once (TASK-0199).
+    timer.current = setTimeout(() => unstable_batchedUpdates(() => void flush()), QUICK_PICK_PAUSE_MS);
   };
   /** Plans the waiting pick now. True when there was one, so what comes next has to wait for the page. */
   function flush(): boolean {

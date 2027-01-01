@@ -380,8 +380,11 @@ export function borderAt(grid: CellGrid, from: Point, side: Side): BorderCut | n
   return {centre: (lo + hi) / 2, thickness: hi - lo};
 }
 
-/** A border measured on the walls, and `exact` when its edges were found to the pixel in the template's ink (`trueBorder`). */
-export type MeasuredBorder = BorderCut & {exact: boolean};
+/**
+ * A border measured on the walls, and `exact` when its edges were found to the pixel in the template's ink (`trueBorder`).
+ * `bare` is set when the template has no ink at all where the walls have the border, such as a line that closes an old gap.
+ */
+export type MeasuredBorder = BorderCut & {exact: boolean; bare?: true};
 
 /**
  * A border measured on the cells (`borderAt`), with its edges found to the pixel in the template's ink. The cells give a
@@ -402,6 +405,7 @@ export function trueBorder(cut: BorderCut, from: Point, side: Side, cell: number
   const first = Math.floor((along ? from.y : from.x) / cell) * cell;
   const at = (pos: number, line: number) => (along ? ink.ink(pos, line) : ink.ink(line, pos));
   const runs: {lo: number; hi: number; count: number}[] = [];
+  let inked = false;
   for (let line = first; line < first + cell; line++) {
     let a = -1;
     let b = -1;
@@ -411,6 +415,7 @@ export function trueBorder(cut: BorderCut, from: Point, side: Side, cell: number
         b = pos;
       }
     }
+    inked = inked || a >= 0;
     if (a < 0 || a >= lo + cell || b < hi - cell || at(lo - 1, line) || at(hi, line)) {
       continue;
     }
@@ -422,7 +427,7 @@ export function trueBorder(cut: BorderCut, from: Point, side: Side, cell: number
     }
   }
   if (runs.length === 0) {
-    return {...cut, exact: false};
+    return inked ? {...cut, exact: false} : {...cut, exact: false, bare: true};
   }
   const best = runs.sort((p, q) => q.count - p.count || p.hi - p.lo - (q.hi - q.lo))[0];
   return {centre: (best.lo + best.hi) / 2, thickness: best.hi - best.lo, exact: true};
@@ -995,10 +1000,10 @@ function besideSlant(line: PlannedLine, level: boolean, dir: -1 | 1, border: Bor
   };
   const fits = (c: PlannedLine, specks: boolean) =>
     rows.every(r => r.left.every(k => covers(c, k, r.row)) && r.speck.every(k => covers(c, k, r.row) === specks) && !r.kept.some(k => covers(c, k, r.row)) && !covers(c, r.beyond, r.row)) && !pastFar(c);
-  const search = (specks: boolean): PlannedLine | null => {
+  const search = (specks: boolean, shifts: number[] = [0, 0.5, -0.5, 1, -1]): PlannedLine | null => {
     const need = specks ? Math.max(...rows.map(r => r.left.length + r.speck.length)) : most;
     for (let width = Math.max(2, Math.ceil(need * cos) + 1); width <= Math.ceil(need * cos) + 6; width++) {
-      for (const shift of [0, 0.5, -0.5, 1, -1]) {
+      for (const shift of shifts) {
         const off = line.widthPx / 2 + width / 2 + shift;
         const mid = {x: line.a.x + centreOf(line.widthPx) - centreOf(width) + n.x * off, y: line.a.y + centreOf(line.widthPx) - centreOf(width) + n.y * off};
         // Along the line from one side of the border to the other, the round ends past it.
@@ -1029,7 +1034,12 @@ function besideSlant(line: PlannedLine, level: boolean, dir: -1 | 1, border: Bor
   // Only the plain mark moved under a pixel: one further off was seen to reach into a border that stays.
   const nudged = (c: PlannedLine) => !plain || (c.widthPx === plain.widthPx && [c.a.x - plain.a.x, c.a.y - plain.a.y, c.b.x - plain.b.x, c.b.y - plain.b.y].every(d => Math.abs(d) < 1));
   const beside = whole && nudged(whole) ? whole : plain;
-  return beside ? [beside] : [];
+  // A black line as wide as the border ends on the border's middle, so its round end leaves the corner on the gap's side
+  // half the border deep, more than a mark beside the line reaches: a mark of its own, moved in under the line, clears it
+  // (TASK-0196). The black line is drawn after it, and `fits` keeps it off every pixel that stays.
+  const asWide = Math.abs(line.widthPx - border.thickness) <= 1;
+  const corner = asWide && !whole && rows.some(r => r.speck.length > 1) ? search(true, [-1.5, -2, -2.5, -3]) : null;
+  return [beside, corner].filter((l): l is PlannedLine => l !== null);
 }
 
 /**
@@ -1547,6 +1557,18 @@ export function panelFrame(walls: CellGrid, panel: SelectedPanel, ink: InkPixels
   return frameOn(walls, panel.emptyPage ? panel.bounds : coreBounds(panel), panel.emptyPage, ink, userLines);
 }
 
+/**
+ * A side of a panel from what was measured at its places along it: the middle one of their centres, the widest, and to the
+ * pixel only when every one is. A place where the template has no ink says nothing about a border that the other places
+ * found in the ink, and is left out: a merge closes the old gap with a planned line, and the walls' cells there made the
+ * whole side up to two cells wider than the border, so a new line ran past the corner (TASK-0196).
+ */
+function sideOf(measured: MeasuredBorder[]): FrameSide {
+  const cuts = measured.some(c => c.exact) ? measured.filter(c => !c.bare) : measured;
+  const centres = cuts.map(c => c.centre).sort((x, y) => x - y);
+  return {centre: centres[Math.floor(centres.length / 2)], thickness: Math.max(...cuts.map(c => c.thickness)), found: true, exact: cuts.every(c => c.exact)};
+}
+
 /** `panelFrame` measured from these bounds of the panel's cells (its `coreBounds`), with no border at all for the empty page. */
 export function frameOn(walls: CellGrid, b: Rect, emptyPage: boolean, ink: InkPixels | null = null, userLines: SlantedLine[] = []): Frame {
   const edge: Record<Side, number> = {top: b.top, right: b.right, bottom: b.bottom, left: b.left};
@@ -1559,8 +1581,7 @@ export function frameOn(walls: CellGrid, b: Rect, emptyPage: boolean, ink: InkPi
       sides[side] = {centre: edge[side], thickness: 0, found: false};
       continue;
     }
-    const centres = cuts.map(c => c.centre).sort((x, y) => x - y);
-    sides[side] = {centre: centres[Math.floor(centres.length / 2)], thickness: Math.max(...cuts.map(c => c.thickness)), found: true, exact: cuts.every(c => c.exact)};
+    sides[side] = sideOf(cuts);
   }
   const rect = {left: sides.left.centre, top: sides.top.centre, right: sides.right.centre, bottom: sides.bottom.centre};
   return {rect, sides};
@@ -1684,7 +1705,7 @@ export type CutEnds = {from: number; to: number; exact?: true};
 export type Cut = CutEnds & {direction: SplitDirection};
 
 /**
- * A way to split. Grid: equal panels, `across` by `down`. Layout: one of the twelve layouts of
+ * A way to split. Grid: equal panels, `across` by `down`. Layout: one of the layouts of
  * layouts.ts, fitted inside the panel. Placed cuts (the value 'tap'), which `planPageLine` makes of a line: one or more cuts, each running from side to side of the
  * panel in its own direction (`Cut`), kept as shares so they fall at the same place in every selected panel, relative to
  * its size.
@@ -2281,7 +2302,7 @@ export const GAP_SNAP_REACH_PX = 64;
 /** A fraction of the panel pulls from at most this far, and never from more than a third of the way to the next fraction. */
 export const FRACTION_SNAP_REACH_PX = 24;
 /** How far − and + move the selected cut, or one end of a slanted cut, in page pixels. */
-export const NUDGE_PX = 4;
+export const NUDGE_PX = 1;
 /** The slants, in degrees from straight, that a dragged end snaps to, 0 being straight, and how near to one it must come. */
 export const SNAP_ANGLES_DEG = [0, 15, 30, 45];
 export const SNAP_ANGLE_REACH_DEG = 3;
@@ -2290,7 +2311,7 @@ export const SNAP_ANGLE_REACH_DEG = 3;
  * What a straight line snapped to: a fraction of the panel, the whole gap of a panel beside it (TASK-0140), the outer
  * border of another panel (for an outer border, which has no gap) or the margin.
  */
-export type SnapKind = 'middle' | 'third' | 'two-thirds' | 'quarter' | 'three-quarters' | 'fifth' | 'two-fifths' | 'three-fifths' | 'four-fifths' | 'gap' | 'border' | 'margin' | 'corner';
+export type SnapKind = 'middle' | 'third' | 'two-thirds' | 'quarter' | 'three-quarters' | 'gap' | 'border' | 'margin' | 'corner';
 /**
  * A place a straight cut snaps to. In a rectangle `at` is a page position along the panel, an x for side by side and a y
  * for one above the other: where the middle of the cut's gap goes. In a panel with four straight sides it is a share
@@ -2307,15 +2328,11 @@ export type SnapTarget = {kind: SnapKind; at: number; reach?: number; where?: 'a
 
 /** The fractions of a panel a line snaps to (TASK-0140), from the low side to the high one. */
 const FRACTIONS: [SnapKind, number][] = [
-  ['fifth', 1 / 5],
   ['quarter', 1 / 4],
   ['third', 1 / 3],
-  ['two-fifths', 2 / 5],
   ['middle', 1 / 2],
-  ['three-fifths', 3 / 5],
   ['two-thirds', 2 / 3],
   ['three-quarters', 3 / 4],
-  ['four-fifths', 4 / 5],
 ];
 
 /** The fractions between `lo` and `hi`, each with its reach. */
@@ -6283,12 +6300,8 @@ export function fourSidedPanel(walls: CellGrid, panel: SelectedPanel, ctx: PlanC
       sides[side] = {centre: outer, thickness: 0, found: false, a: {x: 0, y: 0}, b: {x: 0, y: 0}, slanted: false, line: null, own: null, probe};
       continue;
     }
-    const centres = cuts.map(c => c.centre).sort((x, y) => x - y);
     sides[side] = {
-      centre: centres[Math.floor(centres.length / 2)],
-      thickness: Math.max(...cuts.map(c => c.thickness)),
-      found: true,
-      exact: cuts.every(c => c.exact),
+      ...sideOf(cuts),
       a: {x: 0, y: 0},
       b: {x: 0, y: 0},
       slanted: false,
@@ -6465,12 +6478,8 @@ export function quadOfCutPiece(
       sides[side] = {centre: outer, thickness: 0, found: false, a: {x: 0, y: 0}, b: {x: 0, y: 0}, slanted: false, line: null, own: null, probe};
       continue;
     }
-    const centres = cuts.map(c => c.centre).sort((x, y) => x - y);
     sides[side] = {
-      centre: centres[Math.floor(centres.length / 2)],
-      thickness: Math.max(...cuts.map(c => c.thickness)),
-      found: true,
-      exact: cuts.every(c => c.exact),
+      ...sideOf(cuts),
       a: {x: 0, y: 0},
       b: {x: 0, y: 0},
       slanted: false,
@@ -7851,7 +7860,7 @@ const ZERO_DEGREES = 1e-6;
 const infLine = ([a, b]: BorderStretch): InfLine => ({p: a, d: vsub(b, a)});
 
 /** The point of a border at a place along the page: an x for a vertical line's border, a y for a horizontal line's. */
-function onBorder(border: BorderStretch, direction: SplitDirection, along: number): Point {
+export function onBorder(border: BorderStretch, direction: SplitDirection, along: number): Point {
   const ax = cutAxes(direction);
   const {p, d} = infLine(border);
   return ax.at(along, ax.across(p) + (ax.across(d) * (along - ax.along(p))) / ax.along(d));
@@ -7952,18 +7961,21 @@ export function partOfLine(held: HeldLine, line: PageLine): PageLine | null {
 }
 
 /**
- * − or + (`by` -1 or 1) on one of a held line's numbers. An end moves NUDGE_PX along its border and the other end stays,
- * also when the two then lie less than SNAP_STRAIGHT_PX apart: otherwise a straight line could never be slanted this way.
- * The angle turns the line about its middle to the next whole degree, counted from the angle the page shows, in tenths of
- * a degree (`angleLabel` in plan.ts): so 0 is never stepped over (TASK-0078). Null when the line cannot turn further.
+ * − or + (`by` -1 or 1) on one of a held line's two numbers. On the place of an end (TASK-0205), the end moves NUDGE_PX
+ * along its border and the other end stays, also when the two then lie less than SNAP_STRAIGHT_PX apart: otherwise a
+ * straight line could never be slanted this way. On the angle (TASK-0206), the line turns to the next whole degree, counted
+ * from the angle the page shows, in tenths of a degree (`angleLabel` in plan.ts): so 0 is never stepped over (TASK-0078).
+ * With the point `about` in the middle it turns about its middle; with an end selected the other end stays. Null when the
+ * line cannot go further.
  */
-export function nudgeLine(held: HeldLine, part: 'from' | 'to' | 'angle', by: 1 | -1): PageLine | null {
+export function nudgeLine(held: HeldLine, part: 'from' | 'to' | 'angle', by: 1 | -1, about: LineGrip = 'middle'): PageLine | null {
   const numbers = heldNumbers(held);
   if (part !== 'angle') {
     return withEnd(held, part, numbers[part] + by * NUDGE_PX);
   }
   const shown = Math.round(numbers.degrees * 10) / 10;
-  return lineThrough(held, heldMiddle(held), by > 0 ? Math.floor(shown) + 1 : Math.ceil(shown) - 1);
+  const pivot = about === 'middle' ? heldMiddle(held) : held.ends[about === 'from' ? 1 : 0];
+  return lineThrough(held, pivot, by > 0 ? Math.floor(shown) + 1 : Math.ceil(shown) - 1);
 }
 
 /**
@@ -8049,27 +8061,157 @@ const CORNER_ALONG_PX = 128;
  * What a slanted line may snap to: the slanted gaps of the rows or columns beside it, each by the two ends of its middle
  * line, and the ends of the gaps and the corners of panels there. The line's own are not among them.
  */
-export type SlantPlaces = {gaps: {ends: [Point, Point]; where: 'above' | 'below' | 'left' | 'right'}[]; points: Point[]};
+export type SlantPlaces = {gaps: {ends: [Point, Point]; where: 'above' | 'below' | 'left' | 'right'}[]; points: SnapPoint[]; ends?: EndPlace[]};
 
-/** A snap of a slanted line or of a dragged end: the line to plan, what it snapped to, and the thin line on what it lines up with. */
-export type SlantSnap = {line: PageLine; snapped: 'gap' | 'corner'; where?: 'above' | 'below' | 'left' | 'right'; guide: [Point, Point]};
+/** A corner, or the end of a gap: `on` is the middle line of that gap, so that a slanted one is carried on (TASK-0207). */
+export type SnapPoint = Point & {on?: [Point, Point]};
 
 /**
- * Where a held line let go at `next` snaps. The middle grip of a slanted line takes it onto a slanted gap beside it,
- * carried on in a straight line, as a whole gap, when the two lean alike within SNAP_ANGLE_REACH_DEG and the gap lies
- * within GAP_SNAP_REACH_PX; or puts one of its ends on the end of a gap or a corner, from CORNER_SNAP_REACH_PX. An end
- * grip does the latter with its end. The nearest against its own reach wins, and a place where the line stood when the
- * drag began pulls from OWN_PLACE_REACH_PX only. Null when nothing is in reach.
+ * One end of one piece of a held line (TASK-0204): the border it lies on, the space across the line it can lie in there,
+ * from the far border of the panel on one side to that of the panel on the other, and for an end of the whole line its name
+ * and the parts of that space a dragged end snaps to.
  */
-export function snapSlanted(held: HeldLine, grip: LineGrip, next: PageLine, places: SlantPlaces, page: Size): SlantSnap | null {
-  const {direction} = held;
+export type EndPlace = {border: BorderStretch; room: [number, number]; end?: 'from' | 'to'; fractions: SnapTarget[]};
+
+/** A snap of a slanted line or of a dragged end: the line to plan, what it snapped to, and the thin line on what it lines up with. */
+export type SlantSnap = {line: PageLine; snapped: SnapKind; where?: 'above' | 'below' | 'left' | 'right'; guide: [Point, Point]; ring: Point[]};
+
+/** The ends of the pieces of a held line; with none told, the two ends of the line, each free to lie anywhere across. */
+const endsIn = (held: HeldLine, places: SlantPlaces): EndPlace[] =>
+  places.ends ?? (['from', 'to'] as const).map((end, i): EndPlace => ({border: held.borders[i], room: [-Infinity, Infinity], end, fractions: []}));
+
+/** Where one end of a piece lies on a line. */
+function endOn(line: PageLine, direction: SplitDirection, e: EndPlace): Point | null {
+  if (e.end) {
+    return e.end === 'from' ? line.a : line.b;
+  }
+  return meet({p: line.a, d: vsub(line.b, line.a)}, infLine(e.border));
+}
+
+/** Places this near each other are one: two gaps in line with each other give their ends to a pixel or so apart. */
+const ONE_PLACE_PX = 2;
+
+/**
+ * Where an end at `at` goes for the point `p`, or null when `p` is too far along the line or the place is outside the space
+ * of that end. The end of a gap counts as the place where the gap's line, carried on, meets the border the end lies on: on a
+ * slant the same x as the gap's end is not in line with the gap (TASK-0207). Only a line that then leans like the gap,
+ * within SNAP_ANGLE_REACH_DEG, can run on from it; any other meets the gap's end, as a level line meets a slanted one.
+ * `made` gives the line with the end at a place.
+ */
+function pointFits(direction: SplitDirection, e: EndPlace, at: Point, p: SnapPoint, made: (to: Point) => PageLine | null): Point | null {
+  const ax = cutAxes(direction);
+  if (Math.abs(ax.across(at) - ax.across(p)) > CORNER_ALONG_PX) {
+    return null;
+  }
+  const carried = p.on ? meet(infLine(p.on), infLine(e.border)) : null;
+  const line = carried && made(carried);
+  const lean = (ends: [Point, Point]) => heldNumbers({direction, ends}).degrees;
+  const to = line && p.on && Math.abs(lean([line.a, line.b]) - lean(p.on)) <= SNAP_ANGLE_REACH_DEG ? carried : p;
+  return ax.along(to) > e.room[0] && ax.along(to) < e.room[1] ? to : null;
+}
+
+/** Whether a point lies across inside the space of an end. */
+function inRoom(direction: SplitDirection, e: EndPlace, p: Point): boolean {
+  const x = cutAxes(direction).along(p);
+  return x >= e.room[0] - 1 && x <= e.room[1] + 1;
+}
+
+/** True for the end that stays while the grip is dragged. */
+const stationary = (grip: LineGrip, e: EndPlace) => grip !== 'middle' && e.end !== undefined && e.end !== grip;
+
+/** The line an end grip has to make so that the end of a piece lies at `along`: the other end of the whole line stays. */
+function turnedTo(held: HeldLine, grip: 'from' | 'to', e: EndPlace, along: number): PageLine | null {
+  if (e.end === grip) {
+    return withEnd(held, grip, along);
+  }
+  const stays = held.ends[grip === 'from' ? 1 : 0];
+  const at = onBorder(e.border, held.direction, along);
+  const to = meet({p: stays, d: vsub(at, stays)}, infLine(held.borders[grip === 'from' ? 0 : 1]));
+  return to && (grip === 'from' ? {a: to, b: stays, direction: held.direction} : {a: stays, b: to, direction: held.direction});
+}
+
+/** An end of the whole line outside its space would leave the panel it cuts. */
+const insideEnds = (held: HeldLine, places: SlantPlaces, line: PageLine) => endsIn(held, places).every(e => !e.end || inRoom(held.direction, e, e.end === 'from' ? line.a : line.b));
+
+/** A slanted line moved by its middle, so that the end `e` comes to `along`: the slant stays (TASK-0207). */
+function slidTo(line: PageLine, e: EndPlace, along: number): PageLine {
+  const ax = cutAxes(line.direction);
+  const by = Math.round(along - ax.along(e.end === 'from' ? line.a : line.b));
+  const [a, b] = [line.a, line.b].map(q => ax.at(ax.along(q) + by, ax.across(q)));
+  return {a, b, direction: line.direction};
+}
+
+/**
+ * The slanted gaps a held line at `next` can be moved onto, each as the two places of its line at the sides of the page. Gaps
+ * that are in line with each other, as one above and one below, give one.
+ */
+function gapLines(next: PageLine, places: SlantPlaces, page: Size): {guide: [Point, Point]; where: 'above' | 'below' | 'left' | 'right'; at: number}[] {
+  const {direction} = next;
   const ax = cutAxes(direction);
   const acrossOn = ([a, b]: [Point, Point], along: number) => ax.along(a) + ((ax.along(b) - ax.along(a)) * (along - ax.across(a))) / (ax.across(b) - ax.across(a));
   const lean = (ends: [Point, Point]) => heldNumbers({direction, ends}).degrees;
   const whole = direction === 'sideBySide' ? page.height : page.width;
+  const middle = ax.across(lerp(next.a, next.b, 0.5));
+  const out: ReturnType<typeof gapLines> = [];
+  if (Math.abs(lean([next.a, next.b])) <= ZERO_DEGREES) {
+    return out;
+  }
+  for (const {ends, where} of places.gaps) {
+    const at = acrossOn(ends, middle);
+    if (Math.abs(lean(ends) - lean([next.a, next.b])) <= SNAP_ANGLE_REACH_DEG && !out.some(o => Math.abs(o.at - at) <= ONE_PLACE_PX)) {
+      out.push({guide: [ax.at(acrossOn(ends, 0), 0), ax.at(acrossOn(ends, whole), whole)], where, at});
+    }
+  }
+  return out;
+}
+
+/**
+ * The places of `snapSlanted` that are marked (TASK-0204): each end of a slanted gap the whole line can go onto, and on the
+ * side of an end its parts. A corner and the end of a gap take a line too, without a mark: the border there shows it. With
+ * no grip held yet the sides of both ends show theirs, and so with the middle grip of a slanted line.
+ */
+export function slantedMarks(held: HeldLine, grip: LineGrip | null, places: SlantPlaces, page: Size): Point[] {
+  const {direction} = held;
+  const ax = cutAxes(direction);
+  const line: PageLine = {a: held.ends[0], b: held.ends[1], direction};
+  const whole = grip === null || grip === 'middle';
+  const slanted = Math.abs(heldNumbers(held).degrees) > ZERO_DEGREES;
+  const out: Point[] = [];
+  for (const e of endsIn(held, places)) {
+    if (e.end && (whole || grip === e.end)) {
+      for (const t of e.fractions) {
+        // The middle grip takes a part only where the other end has room to come along.
+        if (grip !== 'middle' || !slanted || insideEnds(held, places, slidTo(line, e, t.at))) {
+          out.push(onBorder(e.border, direction, t.at));
+        }
+      }
+    }
+  }
+  if (whole) {
+    for (const {guide} of gapLines(line, places, page)) {
+      const part = partOfLine(held, {a: guide[0], b: guide[1], direction});
+      if (part && insideEnds(held, places, part)) {
+        out.push(part.a, part.b);
+      }
+    }
+  }
+  return out.filter((p, i) => !out.slice(0, i).some(q => Math.abs(ax.along(p) - ax.along(q)) < 1 && Math.abs(ax.across(p) - ax.across(q)) < 1));
+}
+
+/**
+ * Where a held line let go at `next` snaps. The middle grip of a slanted line takes it onto a slanted gap beside it,
+ * carried on in a straight line, as a whole gap, when the two lean alike within SNAP_ANGLE_REACH_DEG and the gap lies
+ * within GAP_SNAP_REACH_PX; or puts one of its ends on a part of that end's side, or where the end of a gap or a corner
+ * takes it, from CORNER_SNAP_REACH_PX. An end grip does the last two with its end. The nearest against its own reach wins,
+ * and a place where the line stood when the drag began pulls from OWN_PLACE_REACH_PX only. Null when nothing is in reach.
+ */
+export function snapSlanted(held: HeldLine, grip: LineGrip, next: PageLine, places: SlantPlaces, page: Size): SlantSnap | null {
+  const {direction} = held;
+  const ax = cutAxes(direction);
+  const whole = direction === 'sideBySide' ? page.height : page.width;
   let best: {snap: SlantSnap; off: number} | null = null;
   const offer = (line: PageLine | null, distance: number, reach: number, rest: Omit<SlantSnap, 'line'>) => {
-    if (!line) {
+    if (!line || !insideEnds(held, places, line)) {
       return;
     }
     const stays = [line.a, line.b].every((p, i) => Math.abs(ax.along(p) - ax.along(held.ends[i])) <= 1);
@@ -8079,27 +8221,49 @@ export function snapSlanted(held: HeldLine, grip: LineGrip, next: PageLine, plac
       best = {snap: {line, ...rest}, off};
     }
   };
-  if (grip === 'middle' && Math.abs(lean([next.a, next.b])) > ZERO_DEGREES) {
+  const ends = endsIn(held, places);
+  const across = (along: number): [Point, Point] => [ax.at(along, 0), ax.at(along, whole)];
+  const onGaps: PageLine[] = [];
+  if (grip === 'middle') {
     const middle = lerp(next.a, next.b, 0.5);
-    for (const {ends, where} of places.gaps) {
-      if (Math.abs(lean(ends) - lean([next.a, next.b])) <= SNAP_ANGLE_REACH_DEG) {
-        const guide: [Point, Point] = [ax.at(acrossOn(ends, 0), 0), ax.at(acrossOn(ends, whole), whole)];
-        const distance = Math.abs(ax.along(middle) - acrossOn(ends, ax.across(middle)));
-        offer(partOfLine(held, {a: guide[0], b: guide[1], direction}), distance, GAP_SNAP_REACH_PX, {snapped: 'gap', where, guide});
+    for (const {guide, where, at} of gapLines(next, places, page)) {
+      const part = partOfLine(held, {a: guide[0], b: guide[1], direction});
+      if (part && insideEnds(held, places, part)) {
+        onGaps.push(part);
+      }
+      offer(part, Math.abs(ax.along(middle) - at), GAP_SNAP_REACH_PX, {snapped: 'gap', where, guide, ring: part ? [part.a, part.b] : []});
+    }
+  }
+  const slanted = Math.abs(heldNumbers({direction, ends: [next.a, next.b]}).degrees) > ZERO_DEGREES;
+  // A place a gap's line already gives is that gap's place: two that differ by a pixel of rounding would be two.
+  const onAGap = (line: PageLine) => onGaps.some(g => Math.abs(ax.along(g.a) - ax.along(line.a)) <= ONE_PLACE_PX && Math.abs(ax.along(g.b) - ax.along(line.b)) <= ONE_PLACE_PX);
+  for (const e of ends) {
+    const at = stationary(grip, e) ? null : endOn(next, direction, e);
+    if (!at) {
+      continue;
+    }
+    const taken: number[] = [];
+    for (const p of places.points) {
+      const to = pointFits(direction, e, at, p, q => (grip === 'middle' ? next : turnedTo(held, grip, e, ax.along(q))));
+      if (!to || taken.some(v => Math.abs(v - ax.along(to)) <= ONE_PLACE_PX)) {
+        continue;
+      }
+      taken.push(ax.along(to));
+      const by = ax.along(to) - ax.along(at);
+      const shifted = (q: Point) => ax.at(ax.along(q) + Math.round(by), ax.across(q));
+      const line = grip === 'middle' ? {a: shifted(next.a), b: shifted(next.b), direction} : turnedTo(held, grip, e, ax.along(to));
+      if (line && !onAGap(line)) {
+        offer(line, Math.abs(by), CORNER_SNAP_REACH_PX, {snapped: 'corner', guide: across(ax.along(to)), ring: [to]});
       }
     }
   }
-  for (const p of places.points) {
-    for (const end of grip === 'middle' ? (['from', 'to'] as const) : [grip]) {
-      const at = end === 'from' ? next.a : next.b;
-      if (Math.abs(ax.across(at) - ax.across(p)) > CORNER_ALONG_PX) {
-        continue;
+  for (const e of ends) {
+    if (e.end && (grip === e.end || (grip === 'middle' && slanted))) {
+      const at = e.end === 'from' ? next.a : next.b;
+      for (const t of e.fractions) {
+        const line = grip === 'middle' ? slidTo(next, e, t.at) : withEnd(held, grip, t.at);
+        offer(line, Math.abs(t.at - ax.along(at)), t.reach ?? SNAP_REACH_PX, {snapped: t.kind, guide: across(t.at), ring: [e.end === 'from' ? line.a : line.b]});
       }
-      const by = ax.along(p) - ax.along(at);
-      const shifted = (q: Point) => ax.at(ax.along(q) + Math.round(by), ax.across(q));
-      const line = grip === 'middle' ? {a: shifted(next.a), b: shifted(next.b), direction} : withEnd(held, end, ax.along(p));
-      const guide: [Point, Point] = [ax.at(ax.along(p), 0), ax.at(ax.along(p), whole)];
-      offer(line, Math.abs(by), CORNER_SNAP_REACH_PX, {snapped: 'corner', guide});
     }
   }
   return (best as {snap: SlantSnap} | null)?.snap ?? null;
@@ -8144,8 +8308,12 @@ function rectPlanOf(rect: Rect, way: EvenWay, gaps: Gaps): QuadPlan | null {
   const cuts = (direction: SplitDirection): CutEnds[] => {
     const ax = cutAxes(direction);
     const lastOf = (c: PlanCell) => (direction === 'sideBySide' ? c.c1 : c.r1);
-    return Array.from({length: Math.max(...cells.map(lastOf)) - 1}, (_, k) => {
-      const at = share(direction, parts[cells.findIndex(c => lastOf(c) === k + 1)][ax.high] + gaps[direction] / 2);
+    const count = Math.max(...cells.map(lastOf));
+    return Array.from({length: count - 1}, (_, k) => {
+      // A layout can have a column or row of its grid that no panel ends on, such as the first of "AAABBB". No line is cut
+      // there, so any place in order does.
+      const ending = cells.findIndex(c => lastOf(c) === k + 1);
+      const at = ending < 0 ? (k + 1) / count : share(direction, parts[ending][ax.high] + gaps[direction] / 2);
       return {from: at, to: at};
     });
   };

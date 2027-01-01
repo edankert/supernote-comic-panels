@@ -1,41 +1,35 @@
 /**
- * The device steps of "Draw as: Template" (FEAT-0007, TASK-0047): the picture of the page's panels is made from a copy of
- * the note, kept in MyStyle/Comic Panels with Save as template Yes, and then the open note gets a new page with it, which
- * replaces the open page with "Update this page". The order is the one measured on a Supernote (supernote-plugins-common
- * REF-0011, "A page that exists gets a new background by being replaced"): save, copy, empty in the copy, picture, new
- * page, reload, layers and items, reload, read back and compare, and only then remove the old page.
+ * The device steps of "Draw panels in: Template" (FEAT-0007, TASK-0047): the picture of the page's panels is made from a
+ * small note or a copy of the note, and then either the open page gets it as its background ("Update this page"), or a new
+ * page after it does ("Add an empty page"), or it is only kept in MyStyle/Comic Panels (a template saved by name).
+ *
+ * "Update this page" changes the background in the note file (TASK-0194; supernote-plugins-common REF-0011, "The note keeps
+ * the picture's file unchanged"): the plugin only adds bytes at the end of the file (`note-background.ts`), checks them,
+ * has the Supernote read the note again, and only then deletes from the page the lines that are now in the background.
+ * Nothing on the page is copied anywhere.
  *
  * The device is passed in (`templateDevice` in supernote.ts is the real one), so __tests__/templateRun.test.ts runs every
  * path on a stand-in. The rules come from template.ts. Every step writes one "template:" line with its time to the device
- * log. Never throws: every ending is a TemplateReport for the main page's message line.
+ * log. Never throws: every ending is a TemplateReport.
  */
 import type {Size} from './geometry';
+import type {PictureSpec} from './panel-picture';
 import {PEN_UNITS_PER_PX} from './pixels';
-import {templateHidden, WHITE_PEN, isGapLine, isWhiteMarkPart, readTag, runsAlong, type BorderLine, type Layer} from './plan';
-import {correctGeometry, pageRead} from './straightLines';
+import {isLandscape, PANELS_LAYER_NAME, WHITE_PEN, isWhiteMarkPart, readTag, type BorderLine, type Layer} from './plan';
+import {correctGeometry} from './straightLines';
 import {askedAtLeast, drawnWidth} from './whiteGaps';
-import {copiesDiffer, objectLines, inkOf, readPageOfNote, stickerOfLayer, type ByteReader, type NoteMark} from './sticker-file';
-import {CARRY_LOAD_MS, TAP_NEEDED, carrier, isPanelLayer, type CarryDevice, type Sticker} from './carry-run';
+import {appendMark, backgroundBytes, sameBytes, withTextBlock, START_BYTES, type AppendMark, type ByteReader} from './note-background';
 import {
-  ELEMENT_TYPES,
-  HIDDEN_TEMPLATE_REFUSAL, hiddenTemplateRefused, COPY_LAYER_IDS,
+  NOTE_REFUSAL_TEXT,
   MAIN_LAYER_ID,
-  REMOVE_OLD_PAGE_AFTER_UPDATE,
   TEMPLATE_FOLDER,
   WHITE_TEMPLATE,
   chosenBorders,
-  comeBack,
-  countsDiffer,
   freeTemplateName,
-  goesInPicture,
   isOwnItem,
   isPartlyErased,
   pictureCopyPlan,
   templatePicturePath,
-  updateBlockers,
-  updateRefusal,
-  UPDATE_PAGE_ALIKE,
-  updateTwinRefusal,
   type PageRole,
   type PictureBackground,
   type PictureCopyPlan,
@@ -50,90 +44,22 @@ import {
 export type DeviceElement = TemplateElement & Record<string, unknown>;
 
 /**
- * The names of the lists a pen stroke carries behind the Supernote's accessors, as sn-plugin-lib 0.2.5 declares them
- * (`node_modules/sn-plugin-lib/src/model/Element.ts`). On the stroke: `points`, `pressures`, `eraseLineTrailNums`,
- * `flagDraw` and `markPenDirection` (class Stroke, lines 741 to 771). On every item: `angles` and `contoursSrc` (class
- * Element, lines 519 and 530). `recognPoints` (line 776) is not read: the library's accessor drops every entry
- * (supernote-plugins-common REF-0004 line 173), and it holds what handwriting recognition read, not what is drawn.
+ * The device calls of a template run. None throws: a refusal or an odd answer comes back as false or null. A call that
+ * reads the open note after a change to its file comes after `reload`.
  */
-export type InkListName = 'points' | 'pressures' | 'flagDraw' | 'markPenDirection' | 'eraseLineTrailNums' | 'angles' | 'contoursSrc';
-
-/**
- * One list of a pen stroke as a read answered (fifth review). 'read', with its values ([x, y] for points; an empty
- * list, which the library counts as -1, reads as no values); 'not-there', when the item has no such list; 'failed', when
- * the count or the read threw or answered something that is no list of that length.
- */
-export type InkList = {state: 'read'; values: unknown[]} | {state: 'not-there'} | {state: 'failed'};
-
-/** What one pen stroke draws (fourth and fifth review): each of its lists, by layer and number in the page. */
-export type StrokeInk = {layerNum: number; numInPage: number; lists: Record<InkListName, InkList>};
-
-/**
- * What the run asks of each list of a pen stroke (fifth review). `optional`: the library marks the list optional, so a
- * stroke without it on both pages is equal (`eraseLineTrailNums`: "optional; can be omitted when inserting a stroke",
- * Element.ts line 757; `contoursSrc`: "Optional in most cases (updates may omit it)", line 527). Every other list must be
- * read on both pages. `perPoint`: one value per point, as a plugin writes a stroke and cuts one (REF-0019 lines 342, 343
- * and 682: `pressures` and `flagDraw` as long as `points`; `angles` "when they have that length", so not checked).
- * `words` names the list on the screen.
- */
-export const INK_LISTS: ReadonlyArray<{name: InkListName; words: string; optional: boolean; perPoint: boolean}> = [
-  {name: 'points', words: 'points', optional: false, perPoint: true},
-  {name: 'pressures', words: 'pressure', optional: false, perPoint: true},
-  {name: 'flagDraw', words: 'drawing flags', optional: false, perPoint: true},
-  {name: 'angles', words: 'pen angles', optional: false, perPoint: false},
-  {name: 'markPenDirection', words: 'marker direction', optional: false, perPoint: false},
-  {name: 'eraseLineTrailNums', words: 'eraser marks', optional: true, perPoint: false},
-  {name: 'contoursSrc', words: 'outline', optional: true, perPoint: false},
-];
+/** What run.json keeps while a run is under way; with `append`, while bytes are being added to the note file. */
+export type RunMark = {note: string; page: number; append?: AppendMark};
 
 /**
  * The device calls of a template run. None throws: a refusal or an odd answer comes back as false or null. A call that
  * reads the open note after a change to its file comes after `reload`.
  */
-/**
- * What the Android module's comparison of two page pictures gives (`PageCompare.kt`): the inked pixels of each picture that
- * the other has no ink within 1 px of, and the 64 px square with the most of them (`count` pixels, inside the box).
- */
-export type LookAnswer = {
-  missing: number;
-  extra: number;
-  count: number;
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-  ms: number;
-  /** The inked pixels of each picture; a picture of a page with ink that has none is blank. */
-  oldInk: number;
-  newInk: number;
-  /** Pixels that differ and were allowed: see `compareLook`. */
-  allowedMissing: number;
-  allowedExtra: number;
-  /** Why the template picture of `EdgeCheck` was not used (another size, not readable); '' or absent when it was. */
-  templateUnused?: string;
-};
-/**
- * The picture of the old page's template and this plugin's white lines [x1, y1, x2, y2, half width] on the old page: beside
- * them a soft edge of the old template may be gone (TASK-0152, TASK-0159).
- */
-export type EdgeCheck = {template: string; lines: number[][]};
-/** `ink`: the inked pixels of a picture; `along`: for each segment, the share of it that has ink at most 2 px away. */
-export type InkAlong = {ink: number; along: number[]};
-
-export interface TemplateDevice extends CarryDevice {
-  /** The order of the layers of a page, top first, without the background (`sortLayers`). */
-  sortLayers(notePath: string, page: number, ids: number[]): Promise<boolean>;
-  /**
-   * Compares two page pictures. `exempt` are segments [x1, y1, x2, y2, half width] in which the new picture may have ink
-   * the old one has not. Ink of the old picture that is ink in `leftOut` too may be missing from the new one. `hidden`
-   * are pairs of segments [x1, y1, x2, y2, half width, x1, y1, x2, y2, half width], a white mark and the border line of
-   * the user's it takes away: ink of the old picture that lies in both may be missing. With `edge`, a pixel at the edge of
-   * one of `edge.lines` may be missing where `edge.template` has ink, when it is paler than every pen or when it is a soft
-   * edge of the template in the template's own shade, not a pen's. Null when it cannot be done.
-   */
-  compareLook(oldPng: string, newPng: string, exempt: number[][], leftOut: string | null, hidden: number[][], edge: EdgeCheck | null): Promise<LookAnswer | null>;
+export interface TemplateDevice {
   /** How much ink a picture has, and along each segment [x1, y1, x2, y2] in px; null when it cannot be read. */
-  inkAlong(png: string, segments: number[][]): Promise<InkAlong | null>;
+  /** Paints `spec` and writes it as a PNG to `png`; `oldPath` is the old background's picture, or ''. */
+  paintPicture(png: string, spec: PictureSpec, oldPath: string): Promise<boolean>;
+  /** Writes a whole file in place of the one there; false when it could not. */
+  writeFile(path: string, data: Uint8Array): Promise<boolean>;
   /** Deletes items of the page on the screen by their numbers, on one layer. Hidden originals stay (REF-0004). */
   deleteOpenPageItems(page: number, layerId: number, nums: number[]): Promise<boolean>;
   /** Asks for the permissions to read and write files; true when both are granted. */
@@ -144,19 +70,30 @@ export interface TemplateDevice extends CarryDevice {
   layers(notePath: string, page: number): Promise<Layer[] | null>;
   /** The items of a page; with `counts`, copies of them with the two counts of each pen stroke added. */
   elements(notePath: string, page: number, counts: boolean): Promise<DeviceElement[] | null>;
-  /**
-   * What each pen stroke of a page draws, read in full from its lists (TASK-0096, fourth and fifth review): each list of
-   * `INK_LISTS`, by layer and number in the page, as read, not there or failed. A read only; the items read for it are released. Null when
-   * the page or the points of any pen stroke cannot be read.
-   */
-  strokeInk(notePath: string, page: number): Promise<StrokeInk[] | null>;
   /** The size of a file in bytes; null when the plugin cannot read files in parts (TASK-0151). */
   fileSize(path: string): Promise<number | null>;
   /** `length` bytes of a file from `start`; null when they cannot be read. */
   readRange(path: string, start: number, length: number): Promise<Uint8Array | null>;
-  /** Writes a sticker file, which must be new, in the plugin's own folder. */
-  writeSticker(path: string, bytes: Uint8Array): Promise<boolean>;
-  keyWords(notePath: string, page: number): Promise<number | null>;
+  /** The number of a file on the disk (its inode), which a page's template MD5 ends in; null when it cannot be read. */
+  fileNumber(path: string): Promise<number | null>;
+  /**
+   * Adds `data` at the end of a note file, only while it is `length` long and ends in `end`. True when it was added,
+   * false when nothing was written because the file is not so, null when the write failed and may have added a part.
+   */
+  appendToNote(path: string, length: number, end: Uint8Array, data: Uint8Array): Promise<boolean | null>;
+  /** Cuts a note file back to `length`, only while it is `size` long and what follows is what was added (`NoteAppend.cut`). */
+  cutNote(path: string, length: number, end: Uint8Array, start: Uint8Array, added: number, size: number): Promise<boolean>;
+  /** Writes run.json; false when it could not. */
+  keepRunMark(mark: RunMark): Promise<boolean>;
+  /**
+   * Keeps a copy of the note file in the plugin's own folder, under one name that the next run writes over, with the
+   * note's path, the page, the date and the size beside it. False when it could not; the last copy then stays.
+   */
+  keepBackup(notePath: string, page: number): Promise<boolean>;
+  /** The note and page on the screen, or null when they cannot be read. */
+  openPage(): Promise<{filePath: string; page: number} | null>;
+  /** Which layer of the page is open and which are hidden. */
+  setLayers(notePath: string, page: number, layers: Layer[]): Promise<boolean>;
   pageCount(notePath: string): Promise<number | null>;
   exists(path: string): Promise<boolean | null>;
   makeDir(path: string): Promise<boolean>;
@@ -166,6 +103,8 @@ export interface TemplateDevice extends CarryDevice {
   deleteFile(path: string): Promise<boolean>;
   fileMd5(path: string): Promise<string | null>;
   clearLayer(notePath: string, page: number, layerId: number): Promise<boolean>;
+  /** Takes layers away from a page with what is on them (deleteLayers, TASK-0203). The run asks only for empty ones. */
+  deleteLayers(notePath: string, page: number, layerIds: number[]): Promise<boolean>;
   deleteElements(notePath: string, page: number, nums: number[]): Promise<boolean>;
   /** Writes the picture of a page's template alone (generateNoteTemplatePng). */
   makeTemplatePicture(notePath: string, page: number, pngPath: string): Promise<boolean>;
@@ -208,19 +147,13 @@ export const TEMPLATE_RELOAD_WAIT_MS = 1500;
 /** How long a device call of the run may take before the run stops waiting for it: a short one, and one that reads or writes a page or a file. */
 export const CALL_LIMIT_MS = 30_000;
 export const LONG_CALL_LIMIT_MS = 180_000;
-/** How long the run waits, after a sticker was sent a second time, for the first one to land before the last checks. */
-export const LATE_STICKER_MS = 45_000;
-/** The pictures of the old and of the new page that are compared before the old page goes (`compareLook`). */
-export const OLD_LOOK_FILE = 'template-look-old.png';
-export const NEW_LOOK_FILE = 'template-look-new.png';
-export const OLD_BACKGROUND_LOOK_FILE = 'template-look-background.png';
-/** The start of the line in the device log that says why the comparison went without the old template (TASK-0152). */
-const EDGE_UNUSED = 'template: the picture of the old template is not used: ';
+/** How long a layer change takes to settle. */
+export const LAYER_LOAD_MS = 1000;
 
-const LONG_CALLS = ['saveNote', 'elements', 'strokeInk', 'reload', 'makeTemplatePicture', 'createNote', 'makePicture', 'compareLook', 'inkAlong', 'insertPage', 'insertElements', 'removePage', 'copyFile', 'fileMd5', 'clearLayer', 'deleteElements', 'saveSticker', 'insertSticker', 'readRange', 'writeSticker'];
-const SHORT_CALLS = ['permit', 'pluginDir', 'layers', 'openPage', 'setLayers', 'sortLayers', 'lasso', 'selectionBox', 'endSelection', 'moveSelection', 'jumpToPage', 'itemsOnLayer', 'keyWords', 'pageCount', 'exists', 'makeDir', 'listFiles', 'deleteFile', 'pageTemplateMd5', 'pageTemplateName', 'pageSize', 'insertLayer', 'deleteOpenPageItems', 'fileSize'];
+const LONG_CALLS = ['saveNote', 'elements', 'reload', 'makeTemplatePicture', 'createNote', 'makePicture', 'paintPicture', 'insertPage', 'insertElements', 'removePage', 'copyFile', 'fileMd5', 'clearLayer', 'deleteElements', 'readRange', 'appendToNote', 'cutNote', 'keepBackup', 'writeFile'];
+const SHORT_CALLS = ['permit', 'pluginDir', 'layers', 'openPage', 'setLayers', 'jumpToPage', 'pageCount', 'exists', 'makeDir', 'listFiles', 'deleteFile', 'pageTemplateMd5', 'pageTemplateName', 'pageSize', 'insertLayer', 'deleteOpenPageItems', 'deleteLayers', 'fileSize', 'fileNumber', 'keepRunMark'];
 /** The calls that write on a note or into MyStyle. After a call ran out of time none of these is made: it may still be running. */
-const NO_WRITE_AFTER_TIMEOUT = new Set(['createNote', 'insertPage', 'insertLayer', 'sortLayers', 'insertElements', 'insertSticker', 'moveSelection', 'lasso', 'saveSticker', 'removePage', 'copyFile', 'makeDir', 'clearLayer', 'deleteElements', 'deleteOpenPageItems', 'writeSticker']);
+const NO_WRITE_AFTER_TIMEOUT = new Set(['createNote', 'insertPage', 'insertLayer', 'insertElements', 'removePage', 'copyFile', 'makeDir', 'clearLayer', 'deleteElements', 'deleteOpenPageItems', 'deleteLayers', 'appendToNote', 'cutNote', 'keepBackup']);
 
 /**
  * The device with a time limit on every call, so no call can leave the run hanging (review of 2026-12-28). A call that
@@ -245,7 +178,7 @@ function limited(dev: TemplateDevice, timedOut: {call: string | null}): Template
       return new Promise((resolve, reject) => {
         const began = dev.now();
         const took = (): void => {
-          if (!['selectionBox', 'openPage', 'exists', 'fileSize', 'readRange'].includes(name)) {
+          if (!['openPage', 'exists', 'fileSize', 'readRange'].includes(name)) {
             dev.log('template: call ' + name + ', ' + (dev.now() - began) + ' ms');
           }
         };
@@ -277,6 +210,8 @@ export const NOTE_COPY_FILE = 'template-copy.note';
 export const PICTURE_NOTE_FILE = 'template-picture.note';
 /** The open page's background alone, in the plugin's own folder: the template of that small note. */
 export const BACKGROUND_FILE = 'template-background.png';
+/** The old background of a page as the Supernote writes it, for the ink a new picture keeps (TASK-0197). */
+export const OLD_PICTURE_FILE = 'template-old.png';
 
 /** True when `path` lies inside `folder` (not the folder itself). The run deletes files only in the plugin's own folder. */
 export function isInFolder(path: string, folder: string | null): boolean {
@@ -422,8 +357,8 @@ type CopyField = {name: string; value: unknown; shown: 'value' | 'empty-text' | 
  * colour, a line's kind, pen, colour, width, points and ellipse, and the item's box (`recognizeResult`). With
  * `withCounts`, also a pen stroke's two counts (its points and its outline), which only a read with the counts gives. A
  * pen stroke's points themselves, its pressures, its outline, its pen angles and which points are drawn sit behind the
- * Supernote's accessors: they are read with `TemplateDevice.strokeInk` and compared exactly by `inksDiffer` before the
- * old page is removed (fourth review), not here.
+ * Supernote's accessors: they are not read (TASK-0192). Whether a copy looks as its original does is what the pictures of
+ * the two pages say (`lookDiffers`).
  */
 function copyFields(el: DeviceElement, withCounts: boolean, numbers = true): CopyField[] {
   const stroke = el.stroke as Record<string, unknown> | null | undefined;
@@ -483,25 +418,19 @@ function pictureRect(picture: unknown): Array<number | null> | null {
 }
 
 /** The fields of a straight line that may differ by 1 px between an item and its copy (REF-0011). */
-const NEAR_FIELDS = new Set(['line points', 'ellipse centre', 'box']);
-
-/** The fields of a picture's copy that may differ by 1 px: a sticker makes it 1 px wider and higher (TASK-0114). */
-const PICTURE_FIELDS = new Set(['picture', 'box']);
-/** The kind of a picture item. */
-const PICTURE_KIND = 200;
-/** True for a kind of item whose copy may read a little differently: 1 px off, or a text box with its font size fitted again. */
-const mayBeOff = (el: DeviceElement): boolean => el.type === 700 || el.type === PICTURE_KIND || el.type === ELEMENT_TYPES.text;
+const NEAR_FIELDS = new Set(['line points', 'ellipse centre']);
 
 /**
- * True when the values of two text boxes differ only in the font size, by less than 1. The note app fits the size to the
- * box again when it inserts the copy, and 72 came out as 72.5625 (TASK-0151).
+ * What the plugin writes of an item: `copyFields` without the thickness and the box. The Supernote works both out itself,
+ * and on the open page it gives them larger while the tablet is held the other way from the note (TASK-0194, seen on a
+ * Manta), so an item of that page is not compared by them with the same item of another note file.
  */
-function fontSizeAlike(a: unknown, b: unknown): boolean {
-  if (!Array.isArray(a) || !Array.isArray(b) || typeof a[0] !== 'number' || typeof b[0] !== 'number') {
-    return false;
-  }
-  return Math.abs(a[0] - b[0]) < 1 && JSON.stringify(a.slice(1)) === JSON.stringify(b.slice(1));
+function writtenFields(el: DeviceElement, numbers: boolean): CopyField[] {
+  return copyFields(el, false, numbers).filter(f => f.name !== 'thickness' && f.name !== 'box');
 }
+
+/** `writtenFields` as one text, without the number in the page: what tells the user's border lines in every read. */
+const writtenContent = (el: DeviceElement): string => JSON.stringify(writtenFields(el, false).map(f => f.value));
 
 /** True when two values are alike with every number within 1. */
 function within1(a: unknown, b: unknown): boolean {
@@ -515,51 +444,27 @@ function within1(a: unknown, b: unknown): boolean {
 }
 
 /**
- * True when the box of a straight line is what its own points and width give, within BOX_ROOM_PX: the Supernote's box of
- * the user's own line can be 2 px short, and the copy written from the same points gets the right one (TASK-0129). The
- * Supernote also rounds the sides: a line 1000 units wide, 10.4 px, got a left side 1.2 px off (TASK-0130).
+ * True when a line in the small note reads like the line it was written from: every field equal, except those of a straight
+ * line in `NEAR_FIELDS`, which may differ by 1.
  */
-function boxFollows(line: CopyField[]): boolean {
-  const value = (name: string): unknown => line.find(f => f.name === name)?.value;
-  const [width, points] = [value('line width'), value('line points') as Array<[number, number] | null> | null];
-  if (value('line kind') !== 'straightLine' || typeof width !== 'number' || !points || points.length < 2 || !points.every(p => p && p[0] !== null && p[1] !== null)) {
-    return false;
-  }
-  const half = width / PEN_UNITS_PER_PX / 2;
-  const [xs, ys] = [points.map(p => p![0]), points.map(p => p![1])];
-  const box = value('box');
-  const want = [Math.min(...xs) - half, Math.min(...ys) - half, Math.max(...xs) + half, Math.max(...ys) + half];
-  return Array.isArray(box) && box.length === want.length && box.every((v, i) => typeof v === 'number' && Math.abs(v - want[i]) <= BOX_ROOM_PX);
-}
-
-/** How far a side of a straight line's box may lie from what its points and width give. The box is the Supernote's own. */
-const BOX_ROOM_PX = 1.5;
-
-/**
- * True when a copy reads like its original: every field equal, except those of a straight line in `NEAR_FIELDS`, and its
- * box, which may also follow from the copy's own points and width (`boxFollows`). The one rule for an item and its copy.
- */
-function alikeFields(copy: CopyField[], original: CopyField[], isLine: boolean, isPicture = false, isText = false): boolean {
+function alikeFields(copy: CopyField[], original: CopyField[], isLine: boolean): boolean {
   // Stops at the first field that differs.
-  return original.every((f, i) => alikeField(copy, f, i, isLine, isPicture, isText));
+  return original.every((f, i) => alikeField(copy, f, i, isLine));
 }
 
 /** The names of the fields that keep a copy from reading like its original (`alikeFields`). */
-function unlikeFields(copy: CopyField[], original: CopyField[], isLine: boolean, isPicture = false): string[] {
-  return original.flatMap((f, i) => (alikeField(copy, f, i, isLine, isPicture) ? [] : [f.name]));
+function unlikeFields(copy: CopyField[], original: CopyField[], isLine: boolean): string[] {
+  return original.flatMap((f, i) => (alikeField(copy, f, i, isLine) ? [] : [f.name]));
 }
 
 /** True when field `i` of a copy reads like the field `f` of its original. */
-function alikeField(copy: CopyField[], f: CopyField, i: number, isLine: boolean, isPicture: boolean, isText = false): boolean {
+function alikeField(copy: CopyField[], f: CopyField, i: number, isLine: boolean): boolean {
   const is = copy[i].value;
   return (
     // The same number, word or nothing needs no text made of it.
     f.value === is ||
     JSON.stringify(f.value) === JSON.stringify(is) ||
-    (isPicture && PICTURE_FIELDS.has(f.name) && within1(f.value, is)) ||
-    (isText && f.name === 'text box' && fontSizeAlike(f.value, is)) ||
-    (isLine && NEAR_FIELDS.has(f.name) && within1(f.value, is)) ||
-    (isLine && f.name === 'box' && boxFollows(copy))
+    (isLine && NEAR_FIELDS.has(f.name) && within1(f.value, is))
   );
 }
 
@@ -609,56 +514,38 @@ export function fieldsThatDiffer(copy: DeviceElement, original: DeviceElement, w
 /**
  * Null when each item of `found` has the same content (`copyContent`) as one item of `originals`, one for one, and,
  * with `all`, every original has its copy. Otherwise what differs, for the device log: the item (layer, kind, number)
- * and the fields that differ from the original with the same kind, layer and number (`fieldsThatDiffer`). Without
- * `asCopies` every field is compared exactly, as when one page is read twice.
+ * and the fields that differ from the original with the same kind, layer and number (`fieldsThatDiffer`).
  */
-export function contentDiffers(found: DeviceElement[], originals: DeviceElement[], withCounts: boolean, all = true, asCopies = false): string | null {
-  // A copy made with a sticker has another number in the page, so copies are matched without it (TASK-0114).
-  const numbers = !asCopies;
-  const keyOf = (el: DeviceElement): string => (numbers ? copyKey(el) : el.type + '|' + el.layerNum);
+export function contentDiffers(found: DeviceElement[], originals: DeviceElement[], withCounts: boolean, all = true): string | null {
   // The content of each original is made into a text once, and found by it (TASK-0157).
-  const places = new Map<string, number[]>();
-  for (let i = originals.length - 1; i >= 0; i--) {
-    const k = copyContent(originals[i], withCounts, numbers);
-    const there = places.get(k);
-    if (there) {
-      there.push(i);
-    } else {
-      places.set(k, [i]);
-    }
+  const places = new Map<string, number>();
+  const left = new Set(originals);
+  for (const el of originals) {
+    const k = copyContent(el, withCounts);
+    places.set(k, (places.get(k) ?? 0) + 1);
   }
-  const taken = originals.map(() => false);
-  const fields: CopyField[][] = [];
   const unmatched: DeviceElement[] = [];
   for (const el of found) {
-    // The first original with the same content that no other item took: the last of `there`.
-    const there = places.get(copyContent(el, withCounts, numbers));
-    while (there && there.length > 0 && taken[there[there.length - 1]]) {
-      there.pop();
-    }
-    let at = there?.pop() ?? -1;
-    // With `asCopies`, `found` are copies of `originals`: a straight line and a picture may read 1 px off.
-    if (at < 0 && asCopies && mayBeOff(el)) {
-      const [key, mine] = [keyOf(el), copyFields(el, withCounts, false)];
-      at = originals.findIndex(
-        (o, i) => !taken[i] && keyOf(o) === key && alikeFields(mine, (fields[i] ??= copyFields(o, withCounts, false)), el.type === 700, el.type === PICTURE_KIND, el.type === ELEMENT_TYPES.text),
-      );
-    }
-    if (at < 0) {
-      unmatched.push(el);
+    const k = copyContent(el, withCounts);
+    const n = places.get(k) ?? 0;
+    const same = n > 0 ? [...left].find(o => copyContent(o, withCounts) === k) : undefined;
+    if (same) {
+      places.set(k, n - 1);
+      left.delete(same);
     } else {
-      taken[at] = true;
+      unmatched.push(el);
     }
   }
-  const left = originals.filter((_, i) => !taken[i]);
   // Words are made only for the items that are named; the others are counted.
   const differs: string[] = [];
   let total = 0;
   for (const el of unmatched) {
-    const of = left.findIndex(o => keyOf(o) === keyOf(el));
-    const original = of >= 0 ? left.splice(of, 1)[0] : null;
+    const original = [...left].find(o => copyKey(o) === copyKey(el));
+    if (original) {
+      left.delete(original);
+    }
     if (total++ < DIFFERS_NAMED) {
-      differs.push(itemWords(el) + ': ' + (original ? fieldsThatDiffer(el, original, withCounts, undefined, numbers) : 'no original of that kind, layer and number'));
+      differs.push(itemWords(el) + ': ' + (original ? fieldsThatDiffer(el, original, withCounts) : 'no original of that kind, layer and number'));
     }
   }
   if (all) {
@@ -671,281 +558,11 @@ export function contentDiffers(found: DeviceElement[], originals: DeviceElement[
   return total > 0 ? named(differs, total) : null;
 }
 
-/**
- * For one original: whether an item is its copy, the same answer as `contentDiffers([copy], [original], true, true, true)`
- * being null, without the words. The content of each copy is made once and kept in `made`.
- */
-function copyOf(original: DeviceElement, made: Map<DeviceElement, string> = new Map()): (copy: DeviceElement) => boolean {
-  const content = copyContent(original, true, false);
-  return copy => {
-    let mine = made.get(copy);
-    if (mine === undefined) {
-      made.set(copy, (mine = copyContent(copy, true, false)));
-    }
-    return (
-      mine === content ||
-      (mayBeOff(copy) && copy.type === original.type && copy.layerNum === original.layerNum &&
-        alikeFields(copyFields(copy, true, false), copyFields(original, true, false), copy.type === 700, copy.type === PICTURE_KIND, copy.type === ELEMENT_TYPES.text))
-    );
-  };
-}
-
-/** The key of a pen stroke's ink: its layer and its number in the page, as `copyKey` of a pen stroke. */
-const inkKey = (ink: StrokeInk): string => '0|' + ink.layerNum + '|' + ink.numInPage;
-
-/** "the pen stroke on layer 2, number 4": which pen stroke, without what it draws. */
-const strokeWords = (ink: StrokeInk): string => 'the pen stroke on layer ' + ink.layerNum + ', number ' + ink.numInPage;
-
-/**
- * Why the lists of one pen stroke cannot be checked, or null (fifth review): a list that failed, a list the library does
- * not mark optional that is not there, points whose number is not the `pointCount` the item read gave, no point at all
- * when `mustHavePoints`, or a list of one value per point with another length. `words` names the list for the screen.
- */
-export function inkTrouble(ink: StrokeInk, pointCount: unknown, mustHavePoints: boolean): {words: string; why: string} | null {
-  for (const rule of INK_LISTS) {
-    const list = ink.lists[rule.name];
-    if (!list || list.state === 'failed') {
-      return {words: rule.words, why: strokeWords(ink) + ': its ' + rule.name + ' could not be read'};
-    }
-    if (list.state === 'not-there' && !rule.optional) {
-      return {words: rule.words, why: strokeWords(ink) + ': it has no ' + rule.name};
-    }
-  }
-  const points = ink.lists.points as {state: 'read'; values: unknown[]};
-  const n = points.values.length;
-  const expected = typeof pointCount === 'number' && Number.isInteger(pointCount) ? Math.max(0, pointCount) : null;
-  if (expected === null || n !== expected) {
-    return {words: 'points', why: strokeWords(ink) + ': ' + n + ' points read, the item read gave ' + String(pointCount)};
-  }
-  if (mustHavePoints && n < 1) {
-    return {words: 'points', why: strokeWords(ink) + ': no points'};
-  }
-  // A piece the eraser left has no points and stays on the old page only, so its other lists need not fit its points.
-  if (n === 0 && !mustHavePoints) {
-    return null;
-  }
-  for (const rule of INK_LISTS) {
-    const list = ink.lists[rule.name];
-    if (rule.perPoint && list.state === 'read' && list.values.length !== n) {
-      return {words: rule.words, why: strokeWords(ink) + ': ' + list.values.length + ' values of ' + rule.name + ' for ' + n + ' points'};
-    }
-  }
-  return null;
-}
-
-/**
- * How the ink of `found` differs from that of `original`, or null when they are equal, compared exactly (fourth and
- * fifth review): every list in `INK_LISTS`, value for value. A list read on one page and not there on the other differs;
- * a failed list never counts as equal. The words give how many points differ and the largest difference in pixels, never
- * the points themselves.
- */
-export function inkDiffers(found: StrokeInk, original: StrokeInk): string | null {
-  const parts: string[] = [];
-  for (const rule of INK_LISTS) {
-    const a = found.lists[rule.name];
-    const b = original.lists[rule.name];
-    if (!a || !b || a.state === 'failed' || b.state === 'failed') {
-      parts.push('its ' + rule.name + ' could not be read');
-      continue;
-    }
-    if (a.state !== b.state) {
-      parts.push('its ' + rule.name + ' is on one page only');
-      continue;
-    }
-    if (a.state !== 'read' || b.state !== 'read') {
-      continue;
-    }
-    if (a.values.length !== b.values.length) {
-      parts.push(a.values.length + ' ' + rule.name + ' read, ' + b.values.length + ' expected');
-      continue;
-    }
-    if (rule.name === 'points') {
-      let differ = 0;
-      let most = 0;
-      a.values.forEach((p, i) => {
-        const [x, y] = p as [number, number];
-        const [ox, oy] = b.values[i] as [number, number];
-        if (x !== ox || y !== oy) {
-          differ += 1;
-          most = Math.max(most, Math.hypot(x - ox, y - oy));
-        }
-      });
-      if (differ > 0) {
-        parts.push(differ + ' of ' + a.values.length + ' points differ, by up to ' + Math.round(most * 10) / 10 + ' px');
-      }
-    } else {
-      const differ = a.values.filter((v, i) => JSON.stringify(v) !== JSON.stringify(b.values[i])).length;
-      if (differ > 0) {
-        parts.push(differ + ' of ' + a.values.length + ' ' + rule.name + ' differ');
-      }
-    }
-  }
-  return parts.length > 0 ? strokeWords(original) + ': ' + parts.join(', ') : null;
-}
-
-/**
- * True when `inkDiffers` would say nothing, found at the first difference. Without `eraser`, the eraser marks are not
- * looked at (`withoutEraserMarks`).
- */
-function inkEqual(found: StrokeInk, original: StrokeInk, eraser = true): boolean {
-  const [mine, theirs] = [found.lists, original.lists];
-  return INK_LISTS.every(rule => {
-    if (!eraser && rule.name === 'eraseLineTrailNums') {
-      return true;
-    }
-    const a = mine[rule.name];
-    const b = theirs[rule.name];
-    if (!a || !b || a.state === 'failed' || b.state === 'failed' || a.state !== b.state) {
-      return false;
-    }
-    if (a.state !== 'read' || b.state !== 'read') {
-      return true;
-    }
-    if (a.values.length !== b.values.length) {
-      return false;
-    }
-    if (rule.name === 'points') {
-      return a.values.every((p, i) => {
-        const [x, y] = p as [number, number];
-        const [ox, oy] = b.values[i] as [number, number];
-        return x === ox && y === oy;
-      });
-    }
-    return a.values.every((v, i) => v === b.values[i] || JSON.stringify(v) === JSON.stringify(b.values[i]));
-  });
-}
-
-/** What two equal strokes share for certain: the layer, the number of points and the first point. */
-function inkShape(ink: StrokeInk): string {
-  const points = ink.lists.points;
-  if (points?.state !== 'read') {
-    return ink.layerNum + '|no points';
-  }
-  const first = points.values[0] as [number, number] | undefined;
-  return ink.layerNum + '|' + points.values.length + '|' + (first ? first[0] + ',' + first[1] : '');
-}
-
-/** The places of the strokes in `list` by their `inkShape`, so a stroke is compared only with those it can equal. */
-function inkPlaces(list: StrokeInk[]): Map<string, number[]> {
-  const out = new Map<string, number[]>();
-  list.forEach((ink, i) => {
-    const key = inkShape(ink);
-    const there = out.get(key);
-    if (there) {
-      there.push(i);
-    } else {
-      out.set(key, [i]);
-    }
-  });
-  return out;
-}
-
-/**
- * How the ink read now differs from the ink expected, by layer and number, or null when every pen stroke of `expected`
- * is in `found` with equal ink and `found` holds no other (fourth review). Every stroke that differs is named (`named`).
- */
-export function inksDiffer(found: StrokeInk[], expected: StrokeInk[]): string | null {
-  const now = new Map(found.map(ink => [inkKey(ink), ink]));
-  const differs = expected.flatMap(ink => {
-    const there = now.get(inkKey(ink));
-    const why = !there ? strokeWords(ink) + ': its points could not be found' : inkEqual(there, ink) ? null : inkDiffers(there, ink);
-    return why ? [why] : [];
-  });
-  if (differs.length > 0) {
-    return named(differs);
-  }
-  return found.length !== expected.length ? found.length + ' pen strokes read, ' + expected.length + ' expected' : null;
-}
-
-/**
- * How the ink of the copies on the new page differs from the ink of the originals, or null (TASK-0114). A sticker's
- * copies have new numbers, so each original is matched to one copy on the same layer that draws the same. A partly
- * erased stroke has no points: its copy must have the same outline, which must not be empty. Its eraser marks name
- * numbers of the old page and are not compared, as those of a whole stroke are not (`eraserNumbersChanged` counts them).
- */
-export function inkCopiesDiffer(found: StrokeInk[], originals: StrokeInk[]): string | null {
-  const places = inkPlaces(found);
-  const taken = found.map(() => false);
-  let paired = 0;
-  const differs = originals.flatMap(ink => {
-    const points = ink.lists.points;
-    const piece = points?.state === 'read' && points.values.length === 0;
-    const outline = ink.lists.contoursSrc;
-    if (piece && !(outline?.state === 'read' && outline.values.length > 0)) {
-      return [strokeWords(ink) + ': it has no points and no outline to compare'];
-    }
-    // The eraser marks of a whole stroke are numbered anew by a sticker too: its points and outline are what it draws.
-    const at = places.get(inkShape(ink))?.find(i => !taken[i] && found[i].layerNum === ink.layerNum && inkEqual(found[i], ink, false));
-    if (at !== undefined) {
-      taken[at] = true;
-      paired++;
-      return [];
-    }
-    const near = found.find((o, i) => !taken[i] && o.layerNum === ink.layerNum);
-    return [(near ? inkDiffers(withoutEraserMarks(near), withoutEraserMarks(ink)) : null) ?? strokeWords(ink) + ': no copy'];
-  });
-  if (differs.length > 0) {
-    return named(differs);
-  }
-  return found.length > paired ? found.length - paired + ' pen strokes more than expected' : null;
-}
-
-const withoutEraserMarks = (one: StrokeInk): StrokeInk => ({...one, lists: {...one.lists, eraseLineTrailNums: {state: 'not-there'}}});
-
-/** How many whole strokes have a copy that draws the same with other eraser marks, for the device log. */
-export function eraserNumbersChanged(found: StrokeInk[], originals: StrokeInk[]): number {
-  const places = inkPlaces(found);
-  return originals.filter(ink => {
-    const points = ink.lists.points;
-    if (!(points?.state === 'read' && points.values.length > 0)) {
-      return false;
-    }
-    const same = (places.get(inkShape(ink)) ?? []).filter(i => found[i].layerNum === ink.layerNum && inkEqual(found[i], ink, false));
-    return same.length > 0 && !same.some(i => inkEqual(found[i], ink));
-  }).length;
-}
-
-/**
- * Null when, layer by layer, the copies lie on each other in the order of their originals: each copy reads like the
- * original at the same place in the list as read. Otherwise the layers that differ. The list is the order the Supernote
- * paints in and the order of the records in the note file; the numbers in the page can run against it, and the copies
- * are numbered anew as listed (TASK-0151).
- */
-export function orderDiffers(found: DeviceElement[], originals: DeviceElement[]): string | null {
-  const stacked = (list: DeviceElement[], layer: unknown): DeviceElement[] => list.filter(el => el.layerNum === layer);
-  const layers = [...new Set(originals.map(el => el.layerNum))].filter(layer => {
-    const [was, is] = [stacked(originals, layer), stacked(found, layer)];
-    return was.length !== is.length || was.some((el, i) => !copyOf(el)(is[i]));
-  });
-  return layers.length > 0 ? 'the items of layer ' + layers.join(', ') + ' lie in another order' : null;
-}
-
-/** Null unless a copy of a picture item has no picture where its original had one. */
-export function pictureLost(found: DeviceElement[], originals: DeviceElement[]): string | null {
-  const shown = (list: DeviceElement[]): number =>
-    list.filter(el => el.type === PICTURE_KIND && !!(el.picture as {picturePath?: unknown} | null | undefined)?.picturePath).length;
-  return shown(found) < shown(originals) ? 'a copied picture has no picture' : null;
-}
-
-/**
- * For each list, how many pen strokes had it read, not there and failed, for the device log (fifth review), such as
- * "points 4 read; contoursSrc 3 read, 1 not there". A list read empty is counted as read, and also named as empty.
- */
-export function inkListCounts(ink: StrokeInk[]): string {
-  return INK_LISTS.map(rule => {
-    const states = ink.map(i => i.lists[rule.name]);
-    const read = states.filter(s => s?.state === 'read');
-    const empty = read.filter(s => s.state === 'read' && s.values.length === 0).length;
-    const notThere = states.filter(s => s?.state === 'not-there').length;
-    const failed = states.length - read.length - notThere;
-    return rule.name + ' ' + read.length + ' read' + (empty > 0 ? ' (' + empty + ' empty)' : '') + ', ' + notThere + ' not there, ' + failed + ' failed';
-  }).join('; ');
-}
 
 /**
  * How the small note's page differs from the items the picture should hold, or null: as many items, each like one of them
- * in kind and every field but its layer and its number, a straight line within 1 px. With a white mark among them, they
- * must also lie in the order given, or the mark might not cover what it covered.
+ * in kind and every field the plugin writes (`writtenFields`) but its layer and its number, a straight line within 1 px.
+ * With a white mark among them, they must also lie in the order given, or the mark might not cover what it covered.
  */
 export function smallNoteDiffers(found: DeviceElement[], wanted: DeviceElement[]): string | null {
   if (found.length !== wanted.length) {
@@ -955,7 +572,7 @@ export function smallNoteDiffers(found: DeviceElement[], wanted: DeviceElement[]
   const fields = (el: DeviceElement): CopyField[] => {
     let out = made.get(el);
     if (!out) {
-      made.set(el, (out = copyFields(el, false, false).filter(f => f.name !== 'layer')));
+      made.set(el, (out = writtenFields(el, false).filter(f => f.name !== 'layer')));
     }
     return out;
   };
@@ -1033,22 +650,8 @@ type AfterRemoval = 'unread' | 'unexpected';
 /** Why the page at the new page's place cannot be shown to be the one this run added. 'open': the open page changed. */
 type NoProof = {why: string; openChanged: boolean};
 
-/** An ending of the run that has not reached the page, or that the page steps give. */
-/** How often a page count or a new layer is read before the run gives up on it. */
+/** How often a page count or a layer change is looked for before the run gives up on it. */
 const PAGE_LOOKS = 3;
-/** The share of a border that must show ink in the template picture. */
-const MIN_BORDER_INK = 0.5;
-
-/** A straight line as [x1, y1, x2, y2, half width] in px, `room` px wider on each side than drawn; [] for any other item. */
-function segmentOf(el: DeviceElement, room: number): number[][] {
-  const geo = el.geometry as {points?: {x: number; y: number}[]; penWidth?: number} | null | undefined;
-  if (el.type !== 700 || !geo?.points || geo.points.length < 2) {
-    return [];
-  }
-  const [a, b] = [geo.points[0], geo.points[geo.points.length - 1]];
-  return [[a.x, a.y, b.x, b.y, Math.ceil((geo.penWidth ?? 0) / PEN_UNITS_PER_PX / 2) + room]];
-}
-
 const isWhiteMark = (el: DeviceElement): boolean => {
   const tag = readTag(el.userData);
   return isOwnItem(el) && !!tag && isWhiteMarkPart(tag.part);
@@ -1095,6 +698,21 @@ function widerMark(el: DeviceElement): DeviceElement {
   return copyWith(el, changed);
 }
 
+/**
+ * An item of the open page with a text box of its own size, when the Supernote gave it `held` times as large
+ * (TASK-0194): another note takes what it is sent as it is. Lines and strokes need nothing: the Supernote works their
+ * thickness and box out itself.
+ */
+function atPageSize(el: DeviceElement, held: number): DeviceElement {
+  const box = el.textBox as {textRect?: Record<string, number>; fontSize?: number} | null | undefined;
+  if (held === 1 || !box?.textRect) {
+    return el;
+  }
+  const textRect = Object.fromEntries(Object.entries(box.textRect).map(([side, v]) => [side, Math.round(v / held)]));
+  const size = typeof box.fontSize === 'number' ? {fontSize: box.fontSize / held} : {};
+  return copyWith(el, {textBox: copyWith(box, {textRect, ...size})});
+}
+
 /** A copy of an item of the device with these values. Such an item may have its readers on its prototype. */
 const copyWith = <T extends object>(item: T, values: object): T => Object.assign(Object.create(Object.getPrototypeOf(item)), item, values);
 
@@ -1118,16 +736,6 @@ function movedBox(box: Record<string, unknown>, was: Line, is: Line): Record<str
   return copyWith(box, Object.fromEntries(moved));
 }
 
-/** A line that shows as ink: not white. */
-const isDark = (el: DeviceElement): boolean => ((el.geometry as {penColor?: number} | null | undefined)?.penColor ?? 0) < WHITE_PEN;
-
-/** True when the page holds something that shows as ink in a picture with every layer shown. */
-function showsInk(items: DeviceElement[]): boolean {
-  return items.some(el =>
-    el.type === 700 ? isDark(el) && !isGapLine(el.userData) && !isWhiteMark(el) : el.type === 0 ? ((el.stroke as {penColor?: number} | null | undefined)?.penColor ?? 0) < WHITE_PEN : true,
-  );
-}
-
 class Stop {
   constructor(public outcome: TemplateOutcome, public step: string) {}
 }
@@ -1149,89 +757,63 @@ export const ERASED_NEEDS_BACKGROUND = "A partly erased stroke can only go into 
  * ticked under Panel layers, whose border lines and white marks of this plugin go into the picture. `background` says what
  * lies behind them: the page's present background, or white after a Start again (`pictureBackground`, TASK-0063).
  * `borders` are the user's own lines that are panel borders (`userBorderLines`, TASK-0130): they go into the picture, under
- * the white marks and this plugin's lines, and are not copied to the new page.
+ * the white marks and this plugin's lines.
  *
  * 1. Save the note. A save that fails stops the run, and nothing changes.
- * 2. Read the page: layers, items (with the two counts of each pen stroke), the page count, and the key words with
- *    "Update this page". An item that cannot be left out of the picture or copied stops the run (`unreadable`), and so
- *    does a page on which "Update this page" is not offered (`refused`).
+ * 2. Read the page: layers and items. An item that cannot be left out of the picture stops the run (`unreadable`). With
+ *    "Add an empty page" the page count, the open page and the pages beside it are read too.
  * 3. The picture. With the page's size known and no partly erased stroke going into it (only a saved template with a
- *    ticked layer can take one), it is made from a small note of
- *    one page (`pictureFromSmallNote`). Otherwise, and when a step of that way fails: copy the note to the plugin's own folder, check the copy holds the page's items, empty in it every layer that keeps
- *    nothing (clearLayerElements) after deleting the other items that do not go in (deleteElements), and check that exactly
- *    the kept items are left. Write the picture of that page to the plugin's own folder (generateNotePng) and delete the
- *    copy, in every path. With `background` 'white' the picture is of a white page added to the copy instead
- *    (`whitePageInCopy`). That page is only in the copy: the user's note is not touched before step 5.
+ *    ticked layer can take one), it is made from a small note of one page (`pictureFromSmallNote`). Otherwise, and when a
+ *    step of that way fails: copy the note to the plugin's own folder, check the copy holds the page's items, empty in it
+ *    every layer that keeps nothing (clearLayerElements) after deleting the other items that do not go in
+ *    (deleteElements), and check that exactly the kept items are left. Write the picture of that page to the plugin's own
+ *    folder (generateNotePng) and delete the copy, in every path. With `background` 'white' the picture is of a white page
+ *    added to the copy instead (`whitePageInCopy`). That page is only in the copy.
  * 4. With Save as template Yes, copy the picture to MyStyle/Comic Panels under a name no file there has, and check its
  *    MD5. Nothing in MyStyle is ever deleted or written over. With No, MyStyle is not touched.
- * 5. Page "No change": done. Otherwise add a page after the open one with the picture from the plugin's own folder,
- *    check the page count grew by one, reload, and check the new page shows the picture (its MD5).
- * 6. "Add an empty page": show the new page. Done.
- * 7. "Update this page": read the open page again and check it holds what step 2 read; make each layer on the new page
- *    with the same number and name, and put its items there with each item's pageNum set to the new page; reload; read
- *    the new page's layers and items back and compare each layer's count (`countsDiffer`). Only when every check holds,
- *    remove the old page, reload and show the page. Otherwise the new page is removed again and the old page stays.
- *    While `removeOldPage` is false (`REMOVE_OLD_PAGE_AFTER_UPDATE`), the old page is not removed: the new page is
- *    shown and the report names both.
- *
- * A page is removed only with proof, read right before, that it is the page meant (TASK-0096, `noProof`): the new page
- * when a step fails, the old page at the end. Without that proof the run removes no page, names none, and says how to
- * recognise the added page, so the user can delete it by hand (third review). Before anything is added, "Update this
- * page" stops when the page before or after the open one reads the same as it, since no read could tell afterwards which
- * of the two was removed. After a removal the note is reloaded and read again, and the report
- * is worded from that read (`stateAfterReplacing`, `stateAfterTakingAway`), never from the answer or a count alone.
+ * 5. Page "No change": done.
+ * 6. "Add an empty page": add a page after the open one with the picture, check the page count grew by one, reload, check
+ *    the new page shows the picture (its MD5), and show it. When a check fails the new page is removed again, only with
+ *    proof, read right before, that it is the page added (TASK-0096, `noProof`). Without that proof no page is removed
+ *    and none is named.
+ * 7. "Update this page" (`changeBackground`): check the picture has ink on every border that will leave the page; save;
+ *    read the end of the note file, its footer and the page's blocks; check the open note and page are still the ones meant;
+ *    keep the file's length in run.json; add the new background at the end of the file; read the added bytes back, and cut
+ *    them off when they are wrong; reload; check the Supernote names the new picture for the page; delete from the page the
+ *    lines that are now in the background, layer by layer, found in a fresh read. These are the only checks
+ *    (2026-12-31): the items of the page are not counted and no pictures of the page are compared, since nothing is copied.
+ *    Last, the panel layers this leaves empty are taken away (`removeEmptied`, TASK-0203).
  */
-/**
- * `keyWords` is the number of key words the band named before Draw, which "Update this page" loses; null when it could not
- * be read then, and left out when the band named none.
- */
+
+/** A text block of the painted picture. */
+export type TextBlock = {keyword: string; text: string};
 export type TemplateOptions = {
-  removeOldPage?: boolean;
   pick?: PicturePick;
   borders?: BorderLine[];
-  keyWords?: number | null;
+  /** What Draw paints: the panels as the plugin shows them (`panelPicture`). Every run of a Draw has it; a saved template has `pick`. */
+  picture?: PictureSpec;
   /**
-   * The lines the Draw before this run wrote (`DrawPlanReport.written`). The small note gets these points, since a read of
-   * the page cannot tell every pixel from its neighbour (TASK-0182).
+   * How much larger the Supernote gives the sizes of the open page than they are (`heldBy`): 1, or `heldFactor` while it is
+   * held the other way from the note. A text box of a saved template is sent to the small note at its own size.
    */
-  written?: {tag: string; a: {x: number; y: number}; b: {x: number; y: number}}[];
+  held?: number;
+  /** True when nothing leaves the page: the background alone changes (TASK-0200). */
+  keepLines?: boolean;
+  /**
+   * The text that keeps the shapes of the panels without a border, put into the painted picture as a text block
+   * (TASK-0211). Nothing of this plugin stays on a layer.
+   */
+  shapes?: TextBlock;
+  /** The panels as painted, in a second text block, so that the next opening need not measure them (TASK-0216). */
+  panels?: TextBlock;
 };
-
-/**
- * The geometry of a line the Draw wrote, with the points it was written at, when the line was read where a line written
- * there is read, give or take 1 px; any other geometry as it is. `read` is the geometry corrected from the page's read.
- */
-function asWritten<G>(tag: unknown, read: G, size: Size, written: NonNullable<TemplateOptions['written']>): G {
-  const line = written.find(l => l.tag === tag);
-  const points = (read as {points?: {x: number; y: number}[]} | null | undefined)?.points;
-  if (!line || !points || points.length !== 2) {
-    return read;
-  }
-  // Both sides in the terms of a read: `read` holds the pixels that give the page's read again.
-  const near = (p: {x: number; y: number}, q: {x: number; y: number}) => {
-    const [a, b] = [pageRead(p, size), pageRead(q, size)];
-    return Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1;
-  };
-  const ends = near(points[0], line.a) && near(points[1], line.b) ? [line.a, line.b] : near(points[0], line.b) && near(points[1], line.a) ? [line.b, line.a] : null;
-  return ends ? ({...(read as object), points: points.map((p, i) => ({...p, ...ends[i]}))} as G) : read;
-}
-
-/** The kinds the plugin writes itself that are more than strokes: the next Draw can send their layers by the lasso. */
-const OBJECT_KINDS: number[] = [ELEMENT_TYPES.heading, ELEMENT_TYPES.link, ELEMENT_TYPES.picture, ELEMENT_TYPES.text];
-
-/**
- * The pages, for each device as long as the plugin runs, on which the plugin's own copy of a heading, link, picture or
- * text box did not come over exactly: the next Draw copies their layers with such items by the lasso (TASK-0151).
- */
-const lassoNext = new WeakMap<TemplateDevice, Set<string>>();
-
 export async function runTemplate(
   device: TemplateDevice,
   open: OpenPage,
   choices: TemplateChoices,
   panelLayers: readonly number[],
   background: PictureBackground = 'page',
-  {removeOldPage = REMOVE_OLD_PAGE_AFTER_UPDATE, pick, borders = [], keyWords: namedKeyWords, written: drawn = []}: TemplateOptions = {},
+  {pick, borders = [], picture: spec, held: heldBig = 1, keepLines = false, shapes, panels}: TemplateOptions = {},
 ): Promise<TemplateReport> {
   const timedOut: {call: string | null} = {call: null};
   const dev = limited(device, timedOut);
@@ -1240,14 +822,20 @@ export async function runTemplate(
   let pageAdded = false;
   /**
    * The user's own lines that go into the picture, found in the first read of this run and told in every later read by
-   * what they hold (`copyContent` without the number in the page), so one rule chooses the picture and the copies.
+   * what they hold (`writtenContent`), so one rule chooses the picture and what is deleted.
    */
   const ownLines = new Set<string>();
-  const isUserLine = (el: TemplateElement): boolean => el.type === 700 && ownLines.has(copyContent(el as DeviceElement, false, false));
-  /** True for an item of the open page that goes into the picture. */
-  const goes: (el: TemplateElement) => boolean = pick
+  const isUserLine = (el: TemplateElement): boolean => el.type === 700 && ownLines.has(writtenContent(el as DeviceElement));
+  /**
+   * True for an item of the open page that the new picture holds. For a Draw these are the items that leave the page: this
+   * plugin's lines on any layer, its white marks, gap lines and shape marks too, and the user's lines that are panel
+   * borders. A saved template picks its own.
+   */
+  const goes: (el: TemplateElement) => boolean = keepLines
+    ? () => false
+    : pick
     ? (pick.goes as (el: TemplateElement) => boolean)
-    : el => goesInPicture(el, panelLayers) || isUserLine(el);
+    : el => isOwnItem(el) || isUserLine(el);
   const planned = pick?.add ?? [];
   const note = open.filePath;
   const pageChoice = choices.page;
@@ -1265,36 +853,20 @@ export async function runTemplate(
       dev.log('template: ' + label + ': ' + said + ', ' + (dev.now() - t) + ' ms');
     }
   };
+  /** Where the part of the run now under way began. */
+  let partStart = started;
+  /** Says how long the part of the run that just ended took, from the end of the one before (TASK-0192). */
+  const part = (name: string): void => {
+    const now = dev.now();
+    dev.log('template: part "' + name + '": ' + (now - partStart) + ' ms');
+    partStart = now;
+  };
   const reload = async (why: string): Promise<void> => {
     await step('reloadFile, ' + why, () => dev.reload());
     await dev.wait(TEMPLATE_RELOAD_WAIT_MS);
   };
   /** Files of this run in the plugin's own folder that go at the end. */
   const scratch: string[] = [];
-  /** The strokes of each layer the plugin wrote a sticker for, as they are in the saved note (TASK-0151). */
-  const proofs = new Map<number, {originals: Uint8Array[]; marks: NoteMark[]}>();
-  /** Why a layer goes the way of the lasso, for the log. */
-  const lassoWhy = new Map<number, string>();
-  /** The layers the plugin wrote a sticker for that holds a heading, link, picture or text box. */
-  const objectLayers = new Set<number>();
-  /** Told when the plugin's copy of one of those did not come over exactly: the next Draw goes another way. */
-  const otherWayNext = (): void => {
-    report.tryAnotherWay = true;
-    const pages = lassoNext.get(device) ?? new Set<string>();
-    lassoNext.set(device, pages.add(open.page + ' ' + note));
-  };
-  /**
-   * The same when the items read say that one of those the plugin copied itself differs, which the note file may not
-   * show: its record and block have no such words of a link as `fullText`.
-   */
-  const otherWayIfObjectDiffers = (found: DeviceElement[], originals: DeviceElement[]): void => {
-    const mine = (el: DeviceElement): boolean => OBJECT_KINDS.includes(el.type as number) && objectLayers.has(el.layerNum as number);
-    if (contentDiffers(found.filter(mine), originals.filter(mine), false, false, true) !== null) {
-      otherWayNext();
-    }
-  };
-  /** True once the plugin was able to tell the size of the note file. */
-  let readsFiles = false;
   const dropScratch = async (): Promise<void> => {
     for (const path of scratch.splice(0)) {
       if ((await dev.exists(path)) === false) {
@@ -1315,24 +887,14 @@ export async function runTemplate(
   let prevAtStart: PageRead | null = null;
   /** The page count read at the start, where the run adds a page. */
   let pagesAtStart = 0;
-  /** The plugin's own folder and the template picture, once known. */
-  let pluginFolder = '';
-  let templatePicture = '';
-  /** What removeNotePage answered, for the log. */
-  let removedAnswer: boolean | null = null;
-  /** True when the picture of the old page was made, with every layer shown. */
-  let oldLookMade = false;
-  /** True when the picture of the new page was made, with every layer shown. */
-  let newLookMade = false;
-  /** A removePage was asked for: a throw from here on ends as a removal whose result is not known (review B). */
-  let removalAsked = false;
   /** The MD5 of the picture the new page is given, in lower case. */
   let pictureMd5: string | null = null;
-  const cargo = carrier(dev, step, note);
-  /** The key words of the open page at the start, for "Update this page". */
-  let keyWordsAtStart = 0;
-  /** What each pen stroke of the open page drew at the start, read in full (fourth review); only for "Update this page". */
-  let inkAtStart: StrokeInk[] = [];
+  /** True when the layers of the page could not be put back as they were after the lines were deleted. */
+  let layersLeftChanged = false;
+  /** True while the empty layers are taken away: what goes wrong there is not said on the screen (TASK-0203). */
+  let emptying = false;
+  /** True once the new background is in the note file and the Supernote has shown it. */
+  let shown = false;
   const itemsSaid = (v: DeviceElement[] | null): string => (v ? v.length + ' items' : 'failed');
   const countSaid = (v: number | null): string => (v === null ? 'failed' : String(v));
   /** How many reads failed so far: a read after a removal that fails says "not known", never "not removed". */
@@ -1356,30 +918,20 @@ export async function runTemplate(
     ending = await makeTemplate();
   } catch (e) {
     const threw = 'threw: ' + (e instanceof Error ? e.message : String(e));
-    if (!(e instanceof Stop) && removalAsked) {
-      // The old page was asked to go and a read after it threw: it is not known which page went (review B).
-      dev.log('template: after removeNotePage: ' + threw);
-      report.afterRemoval = 'unread';
-      report.pageNumber = null;
-    }
-    if (!(e instanceof Stop) && !removalAsked && pageAdded) {
+    if (!(e instanceof Stop) && pageAdded) {
       report.newPageLeft = true;
     }
-    const stop = e instanceof Stop ? e : new Stop(removalAsked ? 'removal-unknown' : 'failed', threw);
+    // Once the background is shown, anything that goes wrong leaves lines on the page, and nothing else.
+    const stop = e instanceof Stop ? e : new Stop(shown ? 'lines-left' : 'failed', threw);
     ending = {...report, outcome: stop.outcome, failedStep: stop.step};
   }
   try {
-    // A sticker that gave no answer may still be read by the Supernote: nothing more is sent, and its file stays.
-    if (timedOut.call !== 'insertSticker') {
-      await dropScratch();
-    }
+    await dropScratch();
   } catch {
     // a leftover copy is deleted by the next run
   }
-  const done = {...ending, totalMs: dev.now() - started, ...(cargo.layersLeftChanged() || timedOut.call === 'setLayers' ? {layersNotPutBack: true} : {})};
-  if (pageChoice === 'update' && (done.newPageLeft || done.afterRemoval || done.outcome === 'old-not-removed' || done.outcome === 'removal-unknown')) {
-    dev.log('template: not replaced: look at pages ' + (open.page + 1) + ' and ' + (open.page + 2) + ', and keep the one with all of the drawing');
-  }
+  part('the end of the run');
+  const done = {...ending, totalMs: dev.now() - started, ...(layersLeftChanged || (!emptying && timedOut.call === 'setLayers') ? {layersNotPutBack: true} : {})};
   dev.log('template: ended ' + done.outcome + (done.failedStep ? ' at ' + done.failedStep : '') + ', ' + done.totalMs + ' ms');
   return done;
 
@@ -1396,90 +948,39 @@ export async function runTemplate(
     // 2. What the page holds.
     dev.progress('Reading the page');
     const pluginDir = (await step('plugin folder', () => dev.pluginDir()))?.replace(/\/+$/, '') ?? '';
-    pluginFolder = pluginDir;
     const layers = await step('read layers', () => dev.layers(note, open.page), v => (v ? v.length + ' layers' : 'failed'));
-    const items = await step('read items', () => dev.elements(note, open.page, true), v => (v ? v.length + ' items' : 'failed'));
+    // "Add an empty page" and a template saved by name read the two counts of each pen stroke, as before.
+    const items = await step('read items', () => dev.elements(note, open.page, pageChoice !== 'update'), itemsSaid);
     if (pluginDir === '' || !layers || !items) {
       throw new Stop('not-read', pluginDir === '' ? 'getPluginDirPath' : !layers ? 'getLayers' : 'getElements');
-    }
-    if (!pick && pageChoice !== 'none' && templateHidden(layers)) {
-      const templateName = await step('name of the template', () => dev.pageTemplateName(note, open.page), v => v ?? 'failed');
-      if (hiddenTemplateRefused(true, templateName, background)) {
-        report.refusal = HIDDEN_TEMPLATE_REFUSAL;
-        throw new Stop('refused', 'the Background Layer is hidden');
-      }
     }
     if (!pick) {
       const mine = chosenBorders(items, panelLayers, borders);
       if (mine.unsure > 0) {
         throw new Stop('page-changed', 'a border line of your own could not be found again');
       }
-      mine.lines.forEach(el => ownLines.add(copyContent(el, false, false)));
+      mine.lines.forEach(el => ownLines.add(writtenContent(el)));
       if (mine.lines.length > 0) {
         dev.log('template: ' + mine.lines.length + ' border lines of the user go into the picture');
       }
     }
-    const copyPlan = pictureCopyPlan(items, layers, panelLayers, goes);
-    dev.log('template: picture keeps ' + copyPlan.kept + ', clears layers ' + JSON.stringify(copyPlan.clearLayerIds) + ', deletes ' + copyPlan.deleteNums.length + ', unreadable ' + copyPlan.unreadable);
-    if (copyPlan.unreadable > 0) {
-      throw new Stop('unreadable', 'items with no number or no layer');
-    }
-    // A hidden layer whose panel lines go into the picture might leave them out of it (review finding 5).
-    const hidden = layers.find(l => l.isVisible === false && items.some(el => el.layerNum === l.layerId && goes(el)));
-    if (hidden) {
-      report.hiddenLayer = hidden.name;
-      throw new Stop('layer-hidden', 'layer ' + hidden.layerId + ' is hidden');
-    }
-    const back = comeBack(items, layers, panelLayers, goes);
-    if (pageChoice === 'update') {
-      const keyWords = await step('read key words', () => dev.keyWords(note, open.page), v => (v === null ? 'failed' : v + ' key words'));
-      if (keyWords === null) {
-        throw new Stop('not-read', 'getKeyWords');
+    // Only a saved template is made from the page's items; Draw paints the plan.
+    const copyPlan = pick ? pictureCopyPlan(items, layers, panelLayers, goes) : null;
+    if (copyPlan) {
+      dev.log('template: picture keeps ' + copyPlan.kept + ', clears layers ' + JSON.stringify(copyPlan.clearLayerIds) + ', deletes ' + copyPlan.deleteNums.length + ', unreadable ' + copyPlan.unreadable);
+      if (copyPlan.unreadable > 0) {
+        throw new Stop('unreadable', 'items with no number or no layer');
       }
-      // The old page goes with its key words, so only with the number the band named (TASK-0114).
-      if (removeOldPage && keyWords !== (namedKeyWords === undefined ? 0 : namedKeyWords)) {
-        throw new Stop('page-changed', 'key words: ' + keyWords + ' on the page, ' + namedKeyWords + ' named before Draw');
+      // A hidden layer whose panel lines go into the picture might leave them out of it (review finding 5).
+      const hidden = layers.find(l => l.isVisible === false && items.some(el => el.layerNum === l.layerId && goes(el)));
+      if (hidden) {
+        report.hiddenLayer = hidden.name;
+        throw new Stop('layer-hidden', 'layer ' + hidden.layerId + ' is hidden');
       }
-      keyWordsAtStart = keyWords;
-      const refusal = updateRefusal(updateBlockers(items, panelLayers));
-      if (refusal !== null) {
-        report.refusal = refusal;
-        throw new Stop('refused', 'Update this page is not offered');
-      }
-      if (back.layers.some(l => l.nums.length !== l.count)) {
-        throw new Stop('unreadable', 'items to copy with no number');
-      }
-      // Each item is told from the others by its kind, layer and number in the page, never by its uuid (TASK-0096, "Ids
-      // are made per read"). Two items alike in all three could not be told apart.
-      if (new Set(items.map(copyKey)).size !== items.length) {
-        throw new Stop('unreadable', 'two items with the same kind, layer and number');
-      }
-      await logIdsOfTwoReads(items);
-      // What each pen stroke draws, its points, pressures and outline, read in full (fourth review). The old page is
-      // removed only when every copy draws exactly the same, so a page whose points cannot be read is not replaced.
-      const ink = await readInk(open.page, 'the open page at the start');
-      const strokeKeys = new Set(items.filter(el => el.type === 0).map(copyKey));
-      if (!ink || ink.length !== strokeKeys.size || !ink.every(i => strokeKeys.has(inkKey(i)))) {
-        throw new Stop('unreadable', 'the points of the pen strokes on this page could not be read');
-      }
-      // Every list must be read, the points must be as many as the item read gave, and a stroke to copy needs at least
-      // one point (fifth review). A piece the eraser left has none, and its outline is compared instead.
-      const trouble = inksTrouble(ink, items, el => !goesInPicture(el, panelLayers) && !isPartlyErased(el));
-      if (trouble) {
-        throw new Stop('unreadable', 'the ' + trouble.words + ' of the pen strokes on this page could not be read');
-      }
-      // A list the library marks optional that a stroke does not have is said once per run (fifth review).
-      for (const rule of INK_LISTS.filter(r => r.optional)) {
-        const without = ink.filter(i => i.lists[rule.name].state === 'not-there').length;
-        if (without > 0) {
-          dev.log('template: ' + without + ' strokes have no ' + rule.name);
-        }
-      }
-      inkAtStart = ink;
     }
     // What tells the open page and the page after it from the page this run adds (TASK-0096): read before the note is
     // touched, and read again before any page is removed.
-    if (pageChoice !== 'none') {
+    if (pageChoice === 'add') {
       const pages = await step('page count at the start', () => dev.pageCount(note), countSaid);
       if (pages === null) {
         throw new Stop('not-read', 'getNoteTotalPageNum');
@@ -1515,44 +1016,19 @@ export async function runTemplate(
         }
         prevAtStart = {md5: prevMd5, items: prior};
       }
-      // A page beside the open one that reads the same as it in every field compared, template too, is a twin: a page the
-      // user duplicated, or two empty pages. After a removal no read could tell which of the two the Supernote took, so
-      // "Update this page" stops before anything is made (TASK-0096, third review).
-      if (pageChoice === 'update') {
-        const twin = (p: PageRead | null): boolean => !!p && p.md5 === openMd5 && holdsSameItems(p.items, items, true);
-        const side = twin(prevAtStart) ? 'before' : twin(nextAtStart) ? 'after' : null;
-        if (side) {
-          report.refusal = updateTwinRefusal(side);
-          throw new Stop('refused', 'the page ' + side + ' the open one reads the same as it');
-        }
-      }
     }
 
-    // 3. The picture, from a small note in the plugin's own folder, or else from a copy of the note.
+    part('the page read at the start');
+    // 3. The picture: for a Draw painted from the plan, for a saved template made by the Supernote from the page's items.
     dev.progress('Making the template picture');
     const picture = templatePicturePath(choices.name, false, pluginDir);
-    templatePicture = picture;
     if (picture === note || !isInFolder(picture, pluginDir)) {
       throw new Stop('no-picture', 'a file of the run would be the note itself');
     }
-    const forPicture = items.filter(goes);
-    const erased = forPicture.filter(isPartlyErased).length;
-    if (pick && erased > 0 && background === 'white') {
-      report.refusal = ERASED_NEEDS_BACKGROUND;
-      throw new Stop('refused', 'a partly erased stroke and no page template');
-    }
-    // Only a saved template with a ticked layer can take a partly erased stroke into its picture (`goesInPicture` never
-    // does). A written copy of such a stroke is not drawn, so only the copy of the note file shows it.
-    const why = !open.size ? 'the page size is not known' : erased > 0 ? erased + ' partly erased strokes go into the picture' : await pictureFromSmallNote(pluginDir, picture, forPicture, layers, open.size);
-    if (why === null) {
-      dev.log('template: picture made from a small note');
+    if (copyPlan) {
+      await pictureOfItems(pluginDir, picture, items, layers, copyPlan);
     } else {
-      dev.log('template: picture made from a copy of the note: ' + why);
-      if (planned.length > 0) {
-        report.refusal = PLANNED_LINES_NEED_DRAW;
-        throw new Stop('refused', 'planned lines cannot go into a copy of the note');
-      }
-      await pictureFromNoteCopy(pluginDir, picture, items, layers, copyPlan);
+      await paintPicture(pluginDir, picture);
     }
 
     if (pick?.preview) {
@@ -1565,9 +1041,13 @@ export async function runTemplate(
       await keepInMyStyle(picture);
     }
 
-    // 5. The new page.
+    // 5. The page.
     if (pageChoice === 'none') {
       return {...report, outcome: 'done'};
+    }
+    part('the picture made');
+    if (pageChoice === 'update') {
+      return changeBackground(pluginDir, picture, items, layers);
     }
     dev.progress('Adding the page');
     const before = await step('page count', () => dev.pageCount(note), v => (v === null ? 'failed' : String(v)));
@@ -1581,33 +1061,6 @@ export async function runTemplate(
     const newPage = open.page + 1;
     report.pageNumber = newPage + 1;
     pictureMd5 = (await dev.fileMd5(picture))?.toLowerCase() ?? null;
-    // A page of the start that shows this picture and holds only items like the ones to copy would read as the new page
-    // does, now that the uuid tells nothing (TASK-0096, "Ids are made per read"). The run stops before it adds a page.
-    /** "Update this page": the sticker of each layer that has something to copy, made before any page is added. */
-    let stickers: Sticker[] = [];
-    if (pageChoice === 'update') {
-      const carried = new Set(back.layers.filter(l => l.count > 0).map(l => l.layerId));
-      // Everything on a layer goes into its sticker, so this is what the new page holds until the extras are deleted.
-      const alike = pictureMd5 ? likeTheNewPage(items.filter(el => carried.has(el.layerNum as number))) : null;
-      if (alike) {
-        report.refusal = UPDATE_PAGE_ALIKE;
-        dev.log('template: ' + alike + ' shows the picture and holds only items like those to copy, so the new page could not be told from it');
-        throw new Stop('refused', alike + ' could not be told from the new page');
-      }
-      report.pageNumber = null;
-      // A line that goes into the picture is not on the new page, so a heading or link naming it would not come over.
-      const stays = (el: DeviceElement): boolean => back.layers.some(l => l.layerId === el.layerNum && l.nums.includes(el.numInPage as number));
-      const gone = new Set<unknown>(items.filter(el => !stays(el)).map(el => el.numInPage));
-      const onGone = (el: DeviceElement): boolean =>
-        ((el.title ?? el.link) as {controlTrailNums?: unknown[]} | null | undefined)?.controlTrailNums?.some(n => gone.has(n)) ?? false;
-      if (items.some(el => stays(el) && onGone(el))) {
-        dev.log('template: a heading or link lies on a line that goes into the picture, so it cannot be copied as it is');
-        report.onPictureLine = true;
-        throw new Stop('not-copied', 'a heading or link lies on a line that goes into the picture');
-      }
-      stickers = await makeStickers(pluginDir, layers, [...carried], items, back.layers);
-      report.pageNumber = newPage + 1;
-    }
     /** False only when the Supernote answered that it added no page. */
     let answered = true;
     try {
@@ -1638,389 +1091,93 @@ export async function runTemplate(
       await takeNewPageAway(newPage, before, []);
       throw new Stop('wrong-background', !pictureMd5 ? 'the MD5 of the picture could not be read' : shown === null ? 'getNotePageTemplate' : 'the new page does not show the picture');
     }
-
-    // 6. Add an empty page.
-    if (pageChoice === 'add') {
-      // The message names the page only when a read right now shows it empty at the place asked for, the pages around it
-      // as at the start (TASK-0096, third review).
-      const unnamed = await noProof(newPage, before, [], true);
-      await step('jumpToPage ' + newPage, () => dev.jumpToPage(newPage));
-      return {...report, outcome: 'done', pageNumber: unnamed ? null : newPage + 1};
-    }
-
-    // 7. Update this page.
-    dev.progress('Copying the drawing');
-    const fresh = await step('read page again', () => dev.elements(note, open.page, false), v => (v ? v.length + ' items' : 'failed'));
-    // The same page read with the two counts of each pen stroke: the items sent are those of `fresh`, as the Supernote
-    // gave them, and `counted` is what they are compared by (review finding 4). Both must hold the items of the start by
-    // kind, layer and number, one for one; then by every field.
-    const counted = await step('read page again, with the counts', () => dev.elements(note, open.page, true), itemsSaid);
-    const sameKeys = (now: DeviceElement[]): boolean => onlyCopiesOf(now, items, true);
-    if (!fresh || !counted || !sameKeys(fresh) || !sameKeys(counted)) {
-      const how = !fresh || !counted ? 'it could not be read again' : itemsCompared(items, sameKeys(fresh) ? counted : fresh);
-      dev.log('template: the open page does not hold what was read: ' + how);
-      await takeNewPageAway(newPage, before, []);
-      throw new Stop('page-changed', 'the open page does not hold what was read: ' + how);
-    }
-    const changedNow =
-      contentDiffers(fresh, items, false) ??
-      contentDiffers(counted, items, true) ??
-      (updateRefusal(updateBlockers(counted, panelLayers)) !== null ? 'an item that stops Update this page' : null);
-    if (changedNow) {
-      dev.log('template: the open page changed since it was read: ' + changedNow);
-      await takeNewPageAway(newPage, before, []);
-      throw new Stop('page-changed', 'the open page changed: ' + changedNow);
-    }
-    const freshBack = comeBack(counted, layers, panelLayers, goes);
-    if (freshBack.layers.some(l => l.nums.length !== l.count)) {
-      await takeNewPageAway(newPage, before, []);
-      throw new Stop('page-changed', 'items to copy with no number');
-    }
-    // Nothing is written on the page at the new page's place before it is shown to be the page this run added.
-    const unproven = await noProof(newPage, before, [], true);
-    if (unproven) {
-      await takeNewPageAway(newPage, before, []);
-      throw new Stop(unproven.openChanged ? 'page-changed' : 'page-unsure', unproven.why);
-    }
-    /** The items the new page ends with: what comes back, without what went into the picture. */
-    const kept = counted.filter(el => freshBack.layers.some(l => l.layerId === el.layerNum && typeof el.numInPage === 'number' && l.nums.includes(el.numInPage)));
-    /**
-     * The new page may hold only copies of these: every item of a layer whose sticker the Supernote made, and what comes
-     * back of a layer whose sticker the plugin wrote, which leaves the rest out.
-     */
-    const carried = counted.filter(el => stickers.some(s => s.layerId === el.layerNum && (s.box !== null || kept.includes(el))));
-    const away = async (stopped: TemplateOutcome, reason: string): Promise<never> => {
-      await takeNewPageAway(newPage, before, carried);
-      throw new Stop(stopped, reason);
-    };
-    // The layers of the new page (TASK-0137): Main Layer, each layer that gets items, and each layer that was empty
-    // before Draw, except an empty panel layer. A layer whose items all went into the background is not made.
-    const wanted = layers.filter(
-      l =>
-        COPY_LAYER_IDS.includes(l.layerId) &&
-        (l.layerId === MAIN_LAYER_ID ||
-          kept.some(el => el.layerNum === l.layerId) ||
-          (!counted.some(el => el.layerNum === l.layerId) && !isPanelLayer(l, panelLayers))),
-    );
-    // Lowest layer first, so each layer made lands on top of the one before, as on the open page (getLayers lists top first).
-    for (const layer of [...wanted].reverse()) {
-      if (layer.layerId === MAIN_LAYER_ID) {
-        continue;
-      }
-      // Made visible, so its sticker can go on it; hidden again below.
-      const made2 = await step('insertLayer ' + layer.layerId, () => dev.insertLayer(note, newPage, {layerId: layer.layerId, name: layer.name, isCurrentLayer: false, isVisible: true}));
-      if (!made2) {
-        await away('not-copied', 'insertLayer ' + layer.layerId);
-      }
-      // An insertLayer sent right after another can be written over, so each is waited for and read before the next.
-      let there = false;
-      for (let look = 1; look <= PAGE_LOOKS && !there; look++) {
-        await dev.wait(CARRY_LOAD_MS);
-        there = !!(await step('read the new page layers', () => dev.layers(note, newPage), v => (v ? v.length + ' layers' : 'failed')))?.some(l => l.layerId === layer.layerId);
-      }
-      if (!there) {
-        await away('not-copied', 'layer ' + layer.layerId + ' is not on the new page');
+    // A landscape page only: whether insertNotePage adds a page of the same size and direction there was never seen.
+    if (open.size && isLandscape(open.size)) {
+      const made = await step('page size of the new page', () => dev.pageSize(note, newPage), v => (v ? v.width + ' x ' + v.height : 'failed'));
+      const want = open.size.width + ' x ' + open.size.height;
+      const is = made ? made.width + ' x ' + made.height : 'not known';
+      dev.log('template: the open page is ' + want + ', the new page ' + is);
+      if (is !== want) {
+        await takeNewPageAway(newPage, before, []);
+        throw new Stop('wrong-background', 'the new page is ' + is + ', not ' + want);
       }
     }
-    // Each new layer lands on top, so a layer under Main Layer would end up above it: the order of the open page is asked for.
-    const order = wanted.map(l => l.layerId);
-    const orderOf = (list: Layer[]): string => JSON.stringify(list.map(l => l.layerId).filter(id => id >= 0));
-    const made3 = await step('read the new page layers', () => dev.layers(note, newPage), v => (v ? v.length + ' layers' : 'failed'));
-    if (!made3) {
-      await away('not-copied', 'the new page could not be read back');
-    } else if (orderOf(made3) !== JSON.stringify(order) && !(await step('sortLayers ' + JSON.stringify(order), () => dev.sortLayers(note, newPage, order)))) {
-      await away('not-copied', 'the layers of the new page could not be put in order');
-    } else if (orderOf(made3) !== JSON.stringify(order)) {
-      const sorted = await step('read the new page layers after the sort', () => dev.layers(note, newPage), v => (v ? v.length + ' layers' : 'failed'));
-      dev.log('template: layers of the new page before the sort ' + orderOf(made3) + ', after ' + (sorted ? orderOf(sorted) : 'not read') + ', wanted ' + JSON.stringify(order));
-    } else {
-      dev.log('template: layers of the new page ' + orderOf(made3) + ', in order already');
-    }
 
-    let whyNot: string | null;
-    try {
-      whyNot = (await cargo.placeStickers(newPage, stickers)) ?? (await deleteExtras(newPage, carried, kept));
-      // The new page's picture for the comparison is taken now, while the stickers have left every layer of it shown.
-      if (whyNot === null && removeOldPage) {
-        newLookMade = (await dev.saveNote()) && (await makeLook(newPage, NEW_LOOK_FILE));
-      }
-      // The layers as on the open page: which are hidden, and which is open.
-      const openWas = wanted.find(l => l.isCurrentLayer)?.layerId ?? MAIN_LAYER_ID;
-      const visibleWas = (l: Layer): boolean => (wanted.find(o => o.layerId === l.layerId) ?? l).isVisible !== false;
-      if (whyNot === null && !((await dev.saveNote()) && (await cargo.setLayers(newPage, openWas, visibleWas)))) {
-        whyNot = 'the new page could not be saved with its layers as on the open page';
-      }
-    } catch (e) {
-      whyNot = 'threw: ' + (e instanceof Error ? e.message : String(e));
-    }
-    // A sticker that was sent and gave no answer may still land: the page shown is not turned and nothing more is sent.
-    if (timedOut.call === 'insertSticker') {
-      // No number: nothing was read since the sticker was sent, so no page is shown to be at a place (TASK-0151).
-      report.pageNumber = null;
-      report.mayHoldPart = true;
-      throw new Stop('old-not-removed', 'insertSticker gave no answer');
-    }
-    if (whyNot !== null) {
-      // The selection of a layer with a heading or link that does not lie where expected would do so at every Draw.
-      const misplaced = /^the selection of layer (\d+) after the insert/.exec(whyNot);
-      if (misplaced && objectLayers.has(Number(misplaced[1]))) {
-        otherWayNext();
-      }
-      dev.log('template: the drawing did not come over: ' + whyNot);
-      await away('not-copied', whyNot);
-    }
-    await reload('after the stickers');
-
-    dev.progress('Checking the new page');
-    const newLayers = await step('read new page layers', () => dev.layers(note, newPage), v => (v ? v.length + ' layers' : 'failed'));
-    const newItems = await step('read new page items', () => dev.elements(note, newPage, true), v => (v ? v.length + ' items' : 'failed'));
-    if (!newLayers || !newItems) {
-      return await away('not-copied', 'the new page could not be read back');
-    }
-    const layerWords = (list: Layer[]): string =>
-      JSON.stringify(
-        list
-          .filter(l => COPY_LAYER_IDS.includes(l.layerId))
-          .map(l => [l.layerId, l.layerId === MAIN_LAYER_ID ? '' : l.name, l.isVisible !== false])
-          .sort((a, b) => (a[0] as number) - (b[0] as number)),
-      );
-    if (layerWords(newLayers) !== layerWords(wanted) || orderOf(newLayers) !== JSON.stringify(order)) {
-      dev.log('template: the layers of the new page are ' + layerWords(newLayers) + ' in the order ' + orderOf(newLayers) + ', expected ' + layerWords(wanted) + ' in ' + JSON.stringify(order));
-      await away('not-copied', 'the layers of the new page are not as expected');
-    }
-    const expected = freshBack.layers.filter(l => wanted.some(w => w.layerId === l.layerId));
-    const differ = countsDiffer(expected, countByLayer(newItems));
-    dev.log('template: read back ' + JSON.stringify([...countByLayer(newItems)]) + ', expected ' + JSON.stringify(expected.map(l => [l.layerId, l.count])));
-    if (differ.length > 0) {
-      report.differ = differ;
-      await away('counts-differ', 'read back');
-    }
-    // Each copy is compared with its original by every plain field a read gives, with the two counts of a pen stroke, so
-    // a stroke that was whole and reads as partly erased differs (review finding 4).
-    const unlike =
-      contentDiffers(newItems, kept, true, true, true) ??
-      (updateRefusal(updateBlockers(newItems, panelLayers)) !== null ? 'a copy holds an item that stops Update this page' : null) ??
-      orderDiffers(newItems, kept) ??
-      pictureLost(newItems, kept);
-    if (unlike) {
-      dev.log('template: a copy on the new page differs from its original: ' + unlike);
-      // The items read, and then the note file, say whether a heading or link the plugin copied itself is among what differs.
-      otherWayIfObjectDiffers(newItems, kept);
-      await fileCopiesDiffer(newPage, newItems);
-      await away('not-copied', 'a copy on the new page differs from its original: ' + unlike);
-    }
-    // Saved first, so ink drawn on either page since the start shows in the reads and keeps the old page.
-    if (!(await step('save note before the last checks', () => dev.saveNote()))) {
-      await away('not-copied', 'the note could not be saved before the last checks');
-    }
-    // The last checks, each read now: the note has one page more, the open page reads item for item as at the start, the
-    // page after it has moved on by one, and the new page holds the picture and the copies only.
-    const lastCheck = await noProof(newPage, before, kept, true);
-    if (lastCheck) {
-      await away(lastCheck.openChanged ? 'page-changed' : 'page-unsure', lastCheck.why);
-    }
-    // Every stroke of a layer the plugin copied itself, read from the saved note and compared with its original byte for
-    // byte (TASK-0151). The checks below stay as they are.
-    const bytesUnlike = await fileCopiesDiffer(newPage, newItems);
-    if (bytesUnlike !== null) {
-      dev.log('template: a copy on the new page differs from its original: ' + bytesUnlike);
-      await away('not-copied', 'a copy on the new page differs from its original: ' + bytesUnlike);
-    }
-    // What each pen stroke draws, read now and compared exactly (fourth review): the open page's still as at the start, and
-    // each copy's as one original's, point for point, pressure for pressure, and its outline. The old page is the only
-    // good original, so a copy whose points moved even by a pixel keeps it.
-    const oldInk = await readInk(open.page, 'the open page before it is removed');
-    const newInk = oldInk ? await readInk(newPage, 'the new page') : null;
-    if (!oldInk || !newInk) {
-      return await away('not-copied', 'the points of the pen strokes could not be read');
-    }
-    // Each list read on both pages, as many points as each item read gave, and at least one on every whole stroke copied.
-    const listTrouble =
-      inksTrouble(oldInk, items, el => !goesInPicture(el, panelLayers) && !isPartlyErased(el)) ?? inksTrouble(newInk, newItems, el => !isPartlyErased(el));
-    if (listTrouble) {
-      await away('not-copied', 'the ' + listTrouble.words + ' of the pen strokes could not be read');
-    }
-    const oldMoved = inksDiffer(oldInk, inkAtStart);
-    if (oldMoved) {
-      dev.log('template: the open page changed since it was read: ' + oldMoved);
-      await away('page-changed', 'the open page changed: ' + oldMoved);
-    }
-    const keptKeys = new Set(kept.filter(el => el.type === 0).map(copyKey));
-    const renumbered = eraserNumbersChanged(newInk, inkAtStart.filter(ink => keptKeys.has(inkKey(ink))));
-    if (renumbered > 0) {
-      dev.log('template: the eraser marks of ' + renumbered + ' whole strokes are numbered anew; points and outlines are compared');
-    }
-    const inkUnlike = inkCopiesDiffer(newInk, inkAtStart.filter(ink => keptKeys.has(inkKey(ink))));
-    if (inkUnlike) {
-      dev.log('template: a copy on the new page differs from its original: ' + inkUnlike);
-      await away('not-copied', 'a copy on the new page differs from its original: ' + inkUnlike);
-    }
-
-    if (!removeOldPage) {
-      await step('jumpToPage ' + newPage, () => dev.jumpToPage(newPage));
-      return {...report, outcome: 'done', pageNumber: newPage + 1, oldPageNumber: open.page + 1, emptyLayers: []};
-    }
-
-    // A first sticker may land after the second: it is waited for, so the last check sees it and keeps both pages.
-    const resent = cargo.resentAt();
-    if (resent !== null && dev.now() - resent < LATE_STICKER_MS) {
-      await dev.wait(LATE_STICKER_MS - (dev.now() - resent));
-    }
-
-    // What the two pages look like, compared pixel by pixel: it catches what no field tells, such as a blank background.
-    const unseen = await lookDiffers(items);
-    if (unseen !== null) {
-      dev.log('template: the two pages are not shown to look the same: ' + unseen);
-      await jumpBack();
-      report.pageNumber = await nameOfNewPage(newPage, kept);
-      throw new Stop('old-not-removed', 'the look of the two pages');
-    }
-
-    // A key word added since would go with the old page without having been named.
-    const keyWordsNow = await step('read key words again', () => dev.keyWords(note, open.page), v => (v === null ? 'failed' : v + ' key words'));
-    if (keyWordsNow !== keyWordsAtStart) {
-      await away('page-changed', 'key words changed while the page was copied');
-    }
-
-    // Last of all, right before the removal: saved, and the whole proof read again.
-    if (!(await step('save note right before the removal', () => dev.saveNote()))) {
-      await away('not-copied', 'the note could not be saved before the removal');
-    }
-    const atLast = await noProof(newPage, before, kept, true);
-    if (atLast) {
-      await away(atLast.openChanged ? 'page-changed' : 'page-unsure', atLast.why);
-    }
-
-    dev.progress('Replacing the page');
-    removalAsked = true;
-    removedAnswer = null;
-    const removed = await step('removeNotePage ' + open.page, () => dev.removePage(note, open.page));
-    removedAnswer = removed;
-    if (!removed) {
-      dev.log('template: removeNotePage did not answer yes; the read after it decides');
-    }
-    // Which state the note is in is read again, page by page, after a reload: never taken from the answer or a count alone
-    // (review findings 1 and 7).
-    await reload('after removeNotePage');
-    const state = await stateAfterReplacing(before, kept);
-    if (state !== 'replaced' && state !== 'kept') {
-      report.seenAfterRemoval = await seenAfterRemoval(kept);
-    }
-    removalAsked = false;
-    await jumpBack();
-    if (state === 'kept') {
-      report.pageNumber = await nameOfNewPage(newPage, kept);
-      throw new Stop('old-not-removed', 'removeNotePage');
-    }
-    if (state !== 'replaced') {
-      report.pageNumber = null;
-      report.afterRemoval = state;
-      throw new Stop('removal-unknown', 'the note after removeNotePage: ' + state);
-    }
-    return {...report, outcome: 'done', pageNumber: open.page + 1, emptyLayers: []};
+    // The message names the page only when a read right now shows it empty at the place asked for, the pages around it
+    // as at the start (TASK-0096, third review).
+    const unnamed = await noProof(newPage, before, [], true);
+    await step('jumpToPage ' + newPage, () => dev.jumpToPage(newPage));
+    return {...report, outcome: 'done', pageNumber: unnamed ? null : newPage + 1};
   }
 
-  /** Writes a picture of a page under a name no earlier run's file keeps; false when it could not. */
-  async function makeLook(page: number, name: string): Promise<boolean> {
-    try {
-      const path = pluginFolder + '/' + name;
-      await deleteEarlier(path);
-      scratch.push(path);
-      return !!(await step('generateNotePng ' + page + ', to compare', () => dev.makePicture(note, page, path))) && (await dev.exists(path)) === true;
-    } catch (e) {
-      dev.log('template: the picture of page ' + page + ' to compare: threw: ' + (e instanceof Error ? e.message : String(e)));
-      return false;
-    }
+  // ---- "Update this page" (TASK-0194) --------------------------------------------------------------------------------
+
+  /** True while the Supernote shows the note of this run at `page`. */
+  async function shows(page: number): Promise<boolean> {
+    const now = await dev.openPage();
+    return !!now && now.filePath === note && now.page === page;
   }
 
-  /** The picture of the old page's template for `compareLook`; null when it cannot be made, and then no edge is allowed. */
-  async function edgeCheck(lines: number[][]): Promise<EdgeCheck | null> {
-    try {
-      const path = pluginFolder + '/' + OLD_BACKGROUND_LOOK_FILE;
-      await deleteEarlier(path);
-      scratch.push(path);
-      const made = await step('generateNoteTemplatePng ' + open.page + ', to compare the edges', () => dev.makeTemplatePicture(note, open.page, path));
-      if (made && (await dev.exists(path)) === true) {
-        return {template: path, lines};
-      }
-      dev.log(EDGE_UNUSED + 'it could not be made');
-      return null;
-    } catch (e) {
-      dev.log(EDGE_UNUSED + (e instanceof Error ? e.message : String(e)));
-      return null;
+  /** The picture of a saved template: from a small note in the plugin's own folder, or else from a copy of the note. */
+  async function pictureOfItems(pluginDir: string, picture: string, items: DeviceElement[], layers: Layer[], copyPlan: PictureCopyPlan): Promise<void> {
+    const forPicture = items.filter(goes);
+    const erased = forPicture.filter(isPartlyErased).length;
+    if (erased > 0 && background === 'white') {
+      report.refusal = ERASED_NEEDS_BACKGROUND;
+      throw new Stop('refused', 'a partly erased stroke and no page template');
     }
+    // Only a saved template with a ticked layer can take a partly erased stroke into its picture. A written copy of such a
+    // stroke is not drawn, so only the copy of the note file shows it.
+    const why = !open.size ? 'the page size is not known' : erased > 0 ? erased + ' partly erased strokes go into the picture' : await pictureFromSmallNote(pluginDir, picture, forPicture, layers, open.size);
+    if (why === null) {
+      dev.log('template: picture made from a small note');
+      return;
+    }
+    dev.log('template: picture made from a copy of the note: ' + why);
+    if (planned.length > 0) {
+      report.refusal = PLANNED_LINES_NEED_DRAW;
+      throw new Stop('refused', 'planned lines cannot go into a copy of the note');
+    }
+    await pictureFromNoteCopy(pluginDir, picture, items, layers, copyPlan);
   }
 
   /**
-   * Null when the picture of the old page and the one of the new page, both made with every layer shown, hold ink, show
-   * it in the same places within 1 px, and the template picture has ink on this plugin's borders. Allowed: new ink under
-   * the old page's white gap lines and white marks, missing ink where a white mark takes a border of the user's away, and
-   * a soft edge of the old template beside those white lines (`EdgeCheck`). A picture or a comparison that fails is a doubt as well.
+   * The picture of a Draw (TASK-0197): `spec` painted on a see-through ground of the page's size and written as a PNG.
+   * Where the spec keeps ink of the old background, the Supernote writes that background to a file first.
    */
-  async function lookDiffers(items: DeviceElement[]): Promise<string | null> {
-    try {
-      if (!oldLookMade || !newLookMade) {
-        return 'a picture of the ' + (!oldLookMade ? 'old' : 'new') + ' page could not be made';
+  async function paintPicture(pluginDir: string, picture: string): Promise<void> {
+    if (!spec) {
+      throw new Stop('no-picture', 'a Draw with no picture to paint');
+    }
+    dev.log('template: the picture has ' + spec.panels + ' panels and ' + spec.borders + ' borders, ' + spec.width + ' x ' + spec.height);
+    let oldPath = '';
+    if (spec.old) {
+      oldPath = pluginDir + '/' + OLD_PICTURE_FILE;
+      scratch.push(oldPath);
+      if (!(await step('write the old background to a file', () => dev.makeTemplatePicture(note, open.page, oldPath)))) {
+        throw new Stop('no-picture', 'the old background could not be read');
       }
-      const [oldLook, newLook] = [pluginFolder + '/' + OLD_LOOK_FILE, pluginFolder + '/' + NEW_LOOK_FILE];
-      // After Start again the new page leaves the old background out, so ink of that background may be gone.
-      let leftOut: string | null = null;
-      if (background === 'white') {
-        leftOut = pluginFolder + '/' + OLD_BACKGROUND_LOOK_FILE;
-        await deleteEarlier(leftOut);
-        scratch.push(leftOut);
-        if (!(await step('generateNoteTemplatePng ' + open.page + ', to compare', () => dev.makeTemplatePicture(note, open.page, leftOut as string))) || (await dev.exists(leftOut)) !== true) {
-          return 'the picture of the old background could not be made';
-        }
+    }
+    // Deleted before it is written, so an old picture is never taken for a new one.
+    if (await dev.exists(picture)) {
+      await dev.deleteFile(picture);
+    }
+    if (!(await step('paint the picture', () => dev.paintPicture(picture, spec, oldPath))) || (await dev.exists(picture)) !== true) {
+      throw new Stop('no-picture', 'the picture was not written');
+    }
+    // The shapes go in last and so stand first in the picture, where earlier versions have them.
+    const blocks = [panels, shapes].filter((b): b is TextBlock => !!b);
+    if (blocks.length > 0) {
+      // Before the MD5 is taken: the file, its MD5 and the bytes added to the note are the same picture.
+      const painted = await dev.fileSize(picture);
+      const png = painted === null ? null : await dev.readRange(picture, 0, painted);
+      if (!png || !(await step('keep the shapes in the picture', () => dev.writeFile(picture, blocks.reduce((p, b) => withTextBlock(p, b.keyword, b.text), png))))) {
+        throw new Stop('no-picture', 'the texts of the shapes and the panels could not be put into the picture');
       }
-      const theirs = items.filter(isUserLine);
-      const marks = items.filter(isWhiteMark);
-      const runs = (mark: DeviceElement, line: DeviceElement, anyLength = false): boolean => {
-        const [m, l] = [segmentOf(mark, 0)[0], segmentOf(line, 0)[0]];
-        const as = (v: number[]) => ({a: {x: v[0], y: v[1]}, b: {x: v[2], y: v[3]}, width: 2 * v[4]});
-        return !!m && !!l && runsAlong(as(m), as(l), anyLength);
-      };
-      const hidden = marks.flatMap(mark => theirs.filter(line => runs(mark, line, true)).map(line => [...segmentOf(mark, 1)[0], ...segmentOf(line, 1)[0]]));
-      const whites = [...items.filter(el => isGapLine(el.userData)), ...marks];
-      const free = whites.flatMap(el => segmentOf(el, 2));
-      // After Start again all of the old background may be gone already (`leftOut`), so no edge is looked at.
-      const edge = leftOut === null && whites.length > 0 ? await edgeCheck(whites.flatMap(el => segmentOf(el, 0))) : null;
-      const look = await step('compare the two pictures', () => dev.compareLook(oldLook, newLook, free, leftOut, hidden, edge), v => (v ? 'ok' : 'failed'));
-      if (!look) {
-        return 'the pictures could not be compared';
-      }
-      if (look.templateUnused) {
-        dev.log(EDGE_UNUSED + look.templateUnused);
-      }
-      // The template picture: ink along every border of this plugin that goes in, and along a border of the user's that no white mark covers.
-      const inked = items.filter(el => goes(el) && el.type === 700 && isDark(el) && !isGapLine(el.userData) && !isWhiteMark(el) && (isOwnItem(el) || !marks.some(mark => runs(mark, el))));
-      const along = await step('look for ink on the borders of the template picture', () => dev.inkAlong(templatePicture, inked.flatMap(el => segmentOf(el, 0).map(v => v.slice(0, 4)))), v => (v ? 'ok' : 'failed'));
-      const md5 = async (path: string): Promise<string> => (await dev.fileMd5(path)) ?? 'not read';
-      dev.log(
-        'template: look: old page ' + look.oldInk + ' inked pixels, MD5 ' + (await md5(oldLook)) + '; new page ' + look.newInk + ' inked pixels, MD5 ' + (await md5(newLook)) +
-          '; template picture ' + (along ? along.ink : 'not read') + ' inked pixels, MD5 ' + (await md5(templatePicture)),
-      );
-      dev.log(
-        'template: look: ' + look.missing + ' pixels of the old page missing, ' + look.extra + ' new, worst ' + look.count + ' at ' +
-          look.left + ',' + look.top + '-' + look.right + ',' + look.bottom + '; allowed ' + look.allowedMissing + ' missing (a border of yours under a white mark, the old background, or a soft edge of the old template), ' +
-          look.allowedExtra + ' new (under white gap lines and white marks), ' + Math.round(look.ms) + ' ms',
-      );
-      if (along) {
-        dev.log('template: look: ink along the borders of the template picture ' + JSON.stringify(along.along.map(v => Math.round(v * 100) / 100)));
-      }
-      if (showsInk(items) && look.oldInk === 0) {
-        return 'the picture of the old page is blank';
-      }
-      if (!along || (inked.length > 0 && (along.ink === 0 || along.along.some(share => share < MIN_BORDER_INK)))) {
-        return 'the template picture has no ink on a border, or cannot be read';
-      }
-      return look.missing > 0 || look.extra > 0 ? look.missing + ' pixels missing and ' + look.extra + ' new' : null;
-    } catch (e) {
-      return 'threw: ' + (e instanceof Error ? e.message : String(e));
     }
   }
 
-  /** The saved note, read in parts; null when the plugin cannot do that. */
+  /** The note file, read in parts; null when the plugin cannot do that. */
   async function noteReader(): Promise<ByteReader | null> {
     const size = await dev.fileSize(note);
     if (size === null) {
@@ -2039,198 +1196,282 @@ export async function runTemplate(
   }
 
   /**
-   * The stickers the plugin writes itself (TASK-0151), by layer, for the layers of `ids` that hold strokes it knows. A
-   * layer that is not in the answer goes the way of the lasso, and the log says why.
+   * Gives the open page the picture as its background by adding to the end of the note file, then deletes from the page
+   * the lines that the picture holds. Nothing before the reload changes what the Supernote shows.
    */
-  async function stickersFromNote(pluginDir: string, ids: number[], items: DeviceElement[], came: {layerId: number; nums: number[]}[], size: Size): Promise<Map<number, Sticker>> {
-    const out = new Map<number, Sticker>();
+  async function changeBackground(pluginDir: string, picture: string, items: DeviceElement[], layers: Layer[]): Promise<TemplateReport> {
+    report.pageNumber = open.page + 1;
+    dev.progress('Backing up the note');
+    if (!(await step('save note before the backup', () => dev.saveNote()))) {
+      throw new Stop('not-saved', 'saveCurrentNote');
+    }
+    part('the note saved');
+    if (!(await step('back up the note', () => dev.keepBackup(note, open.page)))) {
+      throw new Stop('no-backup', 'the note could not be backed up');
+    }
+    part('the note backed up');
+
+    dev.progress('Changing the background');
+    const size = open.size ?? (await step('page size', () => dev.pageSize(note, open.page), v => (v ? v.width + ' x ' + v.height : 'failed')));
+    const md5 = (await dev.fileMd5(picture))?.toLowerCase() ?? null;
+    const inode = await dev.fileNumber(picture);
+    const length = await dev.fileSize(picture);
+    const png = length === null ? null : await dev.readRange(picture, 0, length);
+    if (!size || !md5 || inode === null || !png) {
+      throw new Stop('not-changed', 'the page size or the picture could not be read');
+    }
+    const file = await noteReader();
+    if (!file) {
+      throw new Stop('not-changed', 'the note file cannot be read');
+    }
+    const name = 'user_' + fileNameOf(picture).replace(/\.png$/i, '');
+    const added = await backgroundBytes(file, open.page, size, {name, md5: md5 + '_' + inode, png});
+    if (added.kind === 'refused') {
+      report.refusal = NOTE_REFUSAL_TEXT;
+      throw new Stop('refused', added.why);
+    }
+    const mark = appendMark(added);
+    const unmark = async (): Promise<void> => {
+      report.appendPending = !(await dev.keepRunMark({note, page: open.page}));
+    };
+    if (!(await step('keep the length of the note in run.json', () => dev.keepRunMark({note, page: open.page, append: mark})))) {
+      throw new Stop('not-changed', 'run.json could not be written');
+    }
+    report.appendPending = true;
+    if (!(await shows(open.page))) {
+      await unmark();
+      throw new Stop('page-changed', 'another page or note is open');
+    }
+    let wrote: boolean | null = null;
     try {
-      if ((await dev.fileSize(note)) === null) {
-        throw new Error('the note file cannot be read');
+      wrote = await step(
+        'add ' + added.bytes.length + ' bytes to the note file of ' + added.length,
+        () => dev.appendToNote(note, added.length, added.end, added.bytes),
+        v => (v ? 'ok' : v === false ? 'the file is not as it was read' : 'failed'),
+      );
+    } catch (e) {
+      dev.log('template: appendToNote: threw: ' + (e instanceof Error ? e.message : String(e)));
+    }
+    if (wrote === false) {
+      await unmark();
+      throw new Stop('page-changed', 'the note file changed while the background was made');
+    }
+    const now = await dev.fileSize(note);
+    const back = now !== null && now >= added.length + added.bytes.length ? await dev.readRange(note, added.length, added.bytes.length) : null;
+    if (wrote !== true || !back || !sameBytes(back, added.bytes)) {
+      dev.log('template: the added bytes were not read back; the note file is ' + now + ' bytes long');
+      // After a call that gave no answer the write may still be running: the next opening looks at the file.
+      if (timedOut.call === null) {
+        if (now !== null && now > added.length) {
+          await step('cut the note file back to ' + added.length, () => dev.cutNote(note, added.length, added.end, added.bytes.subarray(0, START_BYTES), added.bytes.length, now));
+        }
+        if ((await dev.fileSize(note)) === added.length) {
+          await unmark();
+        } else {
+          // A save of the note app ends the file in a footer again, whatever lies before it.
+          await step('save note after a cut that was not made', () => dev.saveNote());
+        }
       }
-      readsFiles = true;
-      // Saved first, so the file holds what is on the screen.
+      throw new Stop('not-changed', 'the added bytes were not read back');
+    }
+    await unmark();
+
+    if (!(await step('reloadFile, after the new background', () => dev.reload()))) {
+      throw new Stop('not-shown', 'reloadFile');
+    }
+    await dev.wait(TEMPLATE_RELOAD_WAIT_MS);
+    const there = await readMd5(note, open.page, 'page template after the reload');
+    if (there !== md5) {
+      dev.log('template: the picture has MD5 ' + md5 + ', the page names ' + there);
+      throw new Stop('not-shown', 'the Supernote does not name the new picture for this page');
+    }
+    shown = true;
+    part('the background changed');
+    await deleteLines(items, layers);
+    part('the lines deleted');
+    // A saved template picks its own items, and "Replace" keeps its layer, which holds the panels.
+    if (!pick && !keepLines) {
+      await removeEmptied(items, layers);
+    }
+    return {...report, outcome: 'done'};
+  }
+
+  /**
+   * Takes away the panel layers this Draw leaves empty: a layer it took this plugin's lines off, or the plugin's own
+   * "Panels" (TASK-0203). A layer goes only when a fresh read lists nothing at all on it, of any kind, and it is shown;
+   * Main Layer and the Background Layer never go. It is the last step of the Draw and never fails it: when anything is
+   * unsure the layer stays, and the device log says why.
+   */
+  async function removeEmptied(items: DeviceElement[], layers: Layer[]): Promise<void> {
+    const mine = new Set(items.filter(el => goes(el) && isOwnItem(el)).map(el => el.layerNum));
+    const asked = new Set(layers.filter(l => l.layerId > MAIN_LAYER_ID && (mine.has(l.layerId) || l.name === PANELS_LAYER_NAME)).map(l => l.layerId));
+    if (asked.size === 0) {
+      return;
+    }
+    emptying = true;
+    const listed = (list: Layer[]): string => list.map(l => l.layerId + ' "' + l.name + '"' + (l.isCurrentLayer ? ' open' : '') + (l.isVisible === false ? ' hidden' : '')).join(', ');
+    const keep = (why: string): void => dev.log('template: the empty layers stay: ' + why);
+    /** The layers of the page and those of them that can go, as read now; null, with the reason logged, when not sure. */
+    const look = async (): Promise<{now: Layer[]; empty: number[]} | null> => {
+      const now = await dev.layers(note, open.page);
+      const fresh = now && (await readItems(note, open.page, 'read the page, for the empty layers'));
+      if (!now || !fresh) {
+        keep('the page could not be read');
+        return null;
+      }
+      // An item that does not say its layer could be on any of them.
+      if (fresh.some(el => typeof el?.layerNum !== 'number')) {
+        keep('an item does not say its layer');
+        return null;
+      }
+      const used = new Set(fresh.map(el => el.layerNum));
+      const empty = now.filter(l => asked.has(l.layerId) && l.isVisible !== false && !used.has(l.layerId)).map(l => l.layerId);
+      return {now, empty};
+    };
+    try {
       if (!(await dev.saveNote())) {
-        throw new Error('the note could not be saved');
+        keep('the note could not be saved');
+        return;
       }
-      const file = await noteReader();
-      if (!file) {
-        throw new Error('the note file cannot be read');
+      let seen = await look();
+      if (!seen) {
+        return;
       }
-      const page = await readPageOfNote(file, open.page);
-      const byLassoNow = lassoNext.get(device)?.has(open.page + ' ' + note) ?? false;
+      const openOne = seen.now.find(l => l.isCurrentLayer && seen!.empty.includes(l.layerId));
+      if (openOne) {
+        // Another layer is opened first: Main Layer where it is shown.
+        const others = seen.now.filter(l => l.layerId >= 0 && l.isVisible !== false && !seen!.empty.includes(l.layerId));
+        const other = others.find(l => l.layerId === MAIN_LAYER_ID) ?? others[0];
+        const shownNow = seen.now;
+        if (!other || !(await shows(open.page)) || !(await setLayers(other.layerId, l => shownNow.find(o => o.layerId === l.layerId)?.isVisible !== false))) {
+          keep('layer ' + openOne.layerId + ' is open and no other layer could be opened');
+          return;
+        }
+        seen = await look();
+        if (!seen) {
+          return;
+        }
+      }
+      const {now, empty} = seen;
+      if (empty.length === 0) {
+        keep('none of ' + [...asked].join(', ') + ' is shown and empty');
+        return;
+      }
+      if (now.some(l => l.isCurrentLayer && empty.includes(l.layerId)) || !(await shows(open.page))) {
+        keep('layer ' + empty.join(', ') + ' is open, or another page is shown');
+        return;
+      }
+      dev.log('template: layers before: ' + listed(now));
+      if (!(await step('deleteLayers ' + empty.join(', '), () => dev.deleteLayers(note, open.page, empty)))) {
+        keep('the Supernote did not delete them');
+      } else {
+        // The open note still has the old list of layers, and its next save would write it back.
+        await reload('after the empty layers');
+      }
+      const after = await dev.layers(note, open.page);
+      dev.log('template: layers after: ' + (after ? listed(after) : 'not read'));
+    } catch (e) {
+      keep('threw: ' + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      part('the empty layers');
+    }
+  }
+
+  /** Sets the open layer and which layers are visible, and reads that back. The background layer is left out: the Supernote refuses it. */
+  async function setLayers(openId: number, visible: (l: Layer) => boolean): Promise<boolean> {
+    const now = await dev.layers(note, open.page);
+    // A layer the read does not list cannot be made the open one: nothing may then go on whatever layer is open.
+    if (!now || !now.some(l => l.layerId === openId)) {
+      return false;
+    }
+    const list = now.filter(l => l.layerId >= 0).map(l => ({...l, isCurrentLayer: l.layerId === openId, isVisible: visible(l)}));
+    const same = (layers: Layer[]): boolean =>
+      list.every(want => {
+        const is = layers.find(l => l.layerId === want.layerId);
+        return !!is && !!is.isCurrentLayer === want.isCurrentLayer && (is.isVisible !== false) === want.isVisible;
+      });
+    if (same(now)) {
+      return true;
+    }
+    // modifyLayers writes the file, so what is on the screen only is saved first.
+    if (!(await dev.saveNote()) || !(await step('modifyLayers, open ' + openId, () => dev.setLayers(note, open.page, list)))) {
+      return false;
+    }
+    for (let look = 1; look <= PAGE_LOOKS; look++) {
+      await dev.wait(LAYER_LOAD_MS);
+      const after = await dev.layers(note, open.page);
+      if (after && same(after)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Deletes from the open page the lines the background now holds: this plugin's lines and the user's lines that are panel
+   * borders, found in a fresh read right before each layer's delete, since a delete can change the numbers. The delete is
+   * the one that keeps the hidden originals of partly erased strokes (supernote-plugins-common REF-0016). Throws
+   * 'lines-left' when not all of them could be deleted.
+   */
+  async function deleteLines(items: DeviceElement[], layers: Layer[]): Promise<void> {
+    const leaving = items.filter(goes);
+    const ids = [...new Set(leaving.map(el => el.layerNum as number))];
+    if (ids.length === 0) {
+      return;
+    }
+    dev.progress('Taking the lines off the page');
+    const openWas = layers.find(l => l.isCurrentLayer)?.layerId ?? MAIN_LAYER_ID;
+    const visibleWas = (l: Layer): boolean => (layers.find(o => o.layerId === l.layerId) ?? l).isVisible !== false;
+    const why: string[] = [];
+    let changed = false;
+    try {
       for (const layerId of ids) {
-        const from = dev.now();
-        const keep = came.find(l => l.layerId === layerId)?.nums ?? [];
-        const holdsObjects = items.some(el => el.layerNum === layerId && OBJECT_KINDS.includes(el.type as number));
-        if (byLassoNow && holdsObjects) {
-          lassoWhy.set(layerId, 'a copy of a heading, link, picture or text box of this page by the note file did not come over exactly before');
+        if (!(await shows(open.page))) {
+          why.push('another page was shown');
+          break;
+        }
+        changed = true;
+        if (!(await setLayers(layerId, l => l.layerId === layerId || visibleWas(l)))) {
+          why.push('layer ' + layerId + ' could not be opened');
           continue;
         }
-        const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
-        const made = await stickerOfLayer(file, page, layerId, items.filter(el => el.layerNum === layerId), keep, size, 'F' + stamp + '000000Panel' + String(layerId).padStart(8, '0'));
-        if (made.kind === 'lasso') {
-          lassoWhy.set(layerId, made.why);
+        const fresh = (await dev.saveNote()) ? await readItems(note, open.page, 'read the page, for the lines of layer ' + layerId) : null;
+        if (!fresh) {
+          why.push('the page could not be read');
           continue;
         }
-        const path = pluginDir + '/update-layer-' + layerId + '.sticker';
-        await deleteEarlier(path);
-        scratch.push(path);
-        if (!(await dev.writeSticker(path, made.bytes))) {
-          lassoWhy.set(layerId, 'the file could not be written');
+        const mine = fresh.filter(el => el.layerNum === layerId && goes(el) && typeof el.numInPage === 'number');
+        const expected = leaving.filter(el => el.layerNum === layerId).length;
+        if (mine.length < expected) {
+          why.push('only ' + mine.length + ' of ' + expected + ' lines were found on layer ' + layerId);
+        }
+        if (mine.length === 0) {
           continue;
         }
-        out.set(layerId, {layerId, path, box: null, ink: inkOf(made.originals, size)});
-        proofs.set(layerId, {originals: made.originals, marks: made.marks});
-        if (holdsObjects) {
-          objectLayers.add(layerId);
+        if (!(await shows(open.page))) {
+          why.push('another page was shown');
+          break;
         }
-        dev.log('template: layer ' + layerId + ': from the note file, ' + made.originals.length + ' strokes, ' + made.pieces + ' pieces, ' + made.oldStates + ' old states left out, ' + made.bytes.length + ' bytes, ' + (dev.now() - from) + ' ms');
-      }
-    } catch (e) {
-      const why = e instanceof Error ? e.message : String(e);
-      ids.filter(id => !out.has(id)).forEach(id => lassoWhy.set(id, why));
-    }
-    return out;
-  }
-
-  /** Null when every layer the plugin copied itself holds its items on the new page as `copiesDiffer` asks; else why not. */
-  async function fileCopiesDiffer(newPage: number, newItems: DeviceElement[]): Promise<string | null> {
-    if (proofs.size === 0) {
-      return null;
-    }
-    try {
-      const file = await noteReader();
-      if (!file) {
-        return 'the note file could not be read';
-      }
-      const page = await readPageOfNote(file, newPage);
-      const listed = (layerId: number): Set<number | undefined> => new Set(newItems.filter(el => el.layerNum === layerId).map(el => el.numInPage));
-      // Every heading and link is said before the first difference ends the check, so one log shows them all.
-      for (const [layerId, {originals, marks}] of proofs) {
-        objectLines(originals, page, layerId, marks, listed(layerId)).forEach(line => dev.log('template: ' + line));
-      }
-      for (const [layerId, {originals, marks}] of proofs) {
-        const blame = {object: false};
-        const unlike = copiesDiffer(originals, page, layerId, marks, blame, listed(layerId));
-        if (unlike !== null) {
-          if (blame.object) {
-            otherWayNext();
-          }
-          return unlike;
+        const nums = mine.map(el => el.numInPage as number).sort((a, b) => a - b);
+        if (!(await step('deletePageElements ' + nums.length + ' on layer ' + layerId, () => dev.deleteOpenPageItems(open.page, layerId, nums)))) {
+          why.push('the lines could not be deleted from layer ' + layerId);
         }
       }
-      return null;
-    } catch (e) {
-      return 'the note file could not be read: ' + (e instanceof Error ? e.message : String(e));
-    }
-  }
-
-  /**
-   * One sticker for each layer of the open page that has something to copy, lowest layer first, saved in the plugin's
-   * own folder: written by the plugin from the saved note where it can (TASK-0151), else saved by the Supernote. Before any page is added, so a sticker that cannot be made leaves the note as it was.
-   */
-  async function makeStickers(pluginDir: string, layers: Layer[], carried: number[], items: DeviceElement[], came: {layerId: number; nums: number[]}[]): Promise<Sticker[]> {
-    // The old page is pictured here, while its layers are changed for the stickers anyway, with every layer shown.
-    const look = removeOldPage
-      ? async (): Promise<void> => {
-          oldLookMade = await makeLook(open.page, OLD_LOOK_FILE);
+      if (!(await dev.saveNote())) {
+        dev.log('template: the note could not be saved after the lines were deleted');
+      }
+    } finally {
+      if (changed) {
+        const back = await setLayers(openWas, visibleWas).catch(() => false);
+        if (!back) {
+          layersLeftChanged = true;
+          dev.log('template: the layers of the page were not put back as they were');
         }
-      : undefined;
-    if (carried.length === 0 && !look) {
-      return [];
-    }
-    dev.progress('Copying the drawing');
-    const size = carried.length === 0 ? {width: 1, height: 1} : (open.size ?? (await step('page size', () => dev.pageSize(note, open.page), v => (v ? v.width + ' x ' + v.height : 'failed'))));
-    if (!size) {
-      throw new Stop('not-copied', 'the page size is not known');
-    }
-    // Lowest layer first (getLayers lists top first).
-    const ids = layers.map(l => l.layerId).filter(id => carried.includes(id)).reverse();
-    const written = ids.length > 0 ? await stickersFromNote(pluginDir, ids, items, came, size) : new Map<number, Sticker>();
-    const byLasso = ids.filter(id => !written.has(id));
-    let made: Sticker[] | string;
-    try {
-      made = await cargo.saveStickers(open.page, byLasso, {left: 0, top: 0, right: size.width - 1, bottom: size.height - 1}, async layerId => {
-        const path = pluginDir + '/update-layer-' + layerId + '.sticker';
-        await deleteEarlier(path);
-        scratch.push(path);
-        return path;
-      }, look);
-    } catch (e) {
-      made = 'threw: ' + (e instanceof Error ? e.message : String(e));
-    }
-    if (typeof made === 'string') {
-      dev.log('template: the drawing could not be copied: ' + made);
-      if (made === TAP_NEEDED) {
-        report.tapNeeded = true;
-      }
-      throw new Stop('not-copied', made);
-    }
-    for (const sticker of made) {
-      const on = items.filter(el => el.layerNum === sticker.layerId);
-      const bytes = readsFiles ? await dev.fileSize(sticker.path) : null;
-      dev.log('template: layer ' + sticker.layerId + ': by the lasso (' + (lassoWhy.get(sticker.layerId) ?? 'no reason') + '), ' + on.length + ' items, ' + on.filter(isPartlyErased).length + ' partly erased, ' + (bytes ?? 'unknown') + ' bytes, ' + sticker.ms + ' ms');
-    }
-    const lasso = made;
-    return ids.map(id => written.get(id) ?? (lasso.find(s => s.layerId === id) as Sticker));
-  }
-
-  /**
-   * A sticker carries everything on its layer, also what went into the picture, such as this plugin's lines on a layer
-   * with a drawing of the user's. Those copies are deleted from the new page, by their numbers in a read made now, and
-   * only when every one can be told. `deleteElements` is not used: it would remove the hidden originals of partly erased
-   * strokes. Gives null, or why not.
-   */
-  async function deleteExtras(newPage: number, carried: DeviceElement[], kept: DeviceElement[]): Promise<string | null> {
-    const extra = carried.filter(el => !kept.includes(el));
-    if (extra.length === 0) {
-      return null;
-    }
-    if (!(await dev.saveNote())) {
-      return 'the note could not be saved after the stickers';
-    }
-    const there = await step('read the new page, to take the panel lines off', () => dev.elements(note, newPage, true), itemsSaid);
-    if (!there) {
-      return 'the new page could not be read';
-    }
-    // Read all of the page before anything is taken off it, so the log says what differs.
-    const unlike = contentDiffers(there, carried, false, false, true);
-    if (unlike !== null) {
-      otherWayIfObjectDiffers(there, carried);
-      dev.log('template: a copy on the new page differs from its original: ' + unlike);
-      // The caller says this after "Stopped at".
-      return 'a copy on the new page differs from its original: ' + unlike;
-    }
-    if (there.length < carried.length) {
-      return 'the new page did not get every item back';
-    }
-    const made = new Map<DeviceElement, string>();
-    for (const layerId of [...new Set(extra.map(el => el.layerNum as number))]) {
-      const left = there.filter(el => el.layerNum === layerId);
-      for (const original of kept.filter(el => el.layerNum === layerId)) {
-        const at = left.findIndex(copyOf(original, made));
-        if (at < 0) {          return 'a copy on the new page differs from its original: on layer ' + layerId;
-        }
-        left.splice(at, 1);
-      }
-      const gone = extra.filter(el => el.layerNum === layerId);
-      if (contentDiffers(left, gone, true, true, true) !== null || left.some(el => typeof el.numInPage !== 'number')) {
-        return 'the panel lines on layer ' + layerId + ' could not be told from the drawing';
-      }
-      const visible = await cargo.setLayers(newPage, layerId, () => true);
-      if (!visible || !(await cargo.shows(newPage))) {
-        return 'layer ' + layerId + ' could not be opened on the new page';
-      }
-      const nums = left.map(el => el.numInPage as number).sort((a, b) => a - b);
-      if (!(await step('deletePageElements ' + nums.length + ' on layer ' + layerId, () => dev.deleteOpenPageItems(newPage, layerId, nums)))) {
-        return 'the panel lines could not be taken off layer ' + layerId;
-      }
-      if (!(await cargo.shows(newPage))) {
-        return 'another page was shown';
       }
     }
-    return null;
+    if (why.length > 0) {
+      throw new Stop('lines-left', why.join('; '));
+    }
   }
 
   /** Deletes a file an earlier run left, so an old file is never taken for a new one. */
@@ -2276,36 +1517,36 @@ export async function runTemplate(
       // With no page template there is no soft edge to cover, and the marks go as they are.
       const wider = background === 'page' ? widerMark : (el: DeviceElement) => el;
       if (wanted.length > 0 || planned.length > 0) {
-        // Read again, since the items with the counts are copies of the plugin's own and are never sent.
+        // The picked items may be pen strokes, so the page is read again for them.
         const fresh = wanted.length > 0 ? await step('read items for the picture', () => dev.elements(note, open.page, false), itemsSaid) : [];
         const byKey = new Map((fresh ?? []).map(el => [copyKey(el), el]));
         // Lowest layer first (getLayers lists the top one first), then as listed: white marks still cover what they covered.
         const stacked = stackOrder(layers, wanted);
         // The small note is compared by number, so numbers that run against the list are sent anew.
         const against = wanted.some((el, i) => i > 0 && (el.numInPage as number) < (wanted[i - 1].numInPage as number));
-        // With border lines of the user, they lie at the bottom, then the white marks, then this plugin's lines.
-        const inOrder = [...wanted].sort((a, b) => (ownLines.size > 0 ? rank(a) - rank(b) : 0) || stacked(a, b));
+        const inOrder = [...wanted].sort(stacked);
         const send: DeviceElement[] = [];
         for (const item of inOrder) {
-          const el = byKey.get(copyKey(item));
-          if (!el || copyContent(el, false) !== copyContent(item, false)) {
+          const read = byKey.get(copyKey(item));
+          if (!read || copyContent(read, false) !== copyContent(item, false)) {
             return 'the items for the picture did not read the same again';
           }
+          const el = atPageSize(read, heldBig);
           el.pageNum = 0;
           el.layerNum = MAIN_LAYER_ID;
           // The number in the page is the drawing order, and a copy keeps it, so it says the order wanted.
-          if (ownLines.size > 0 || against) {
+          if (against) {
             el.numInPage = send.length + 1;
           }
           const asSent = wider(el);
-          el.geometry = asWritten(el.userData, correctGeometry(asSent.geometry, size), size, drawn);
+          el.geometry = correctGeometry(asSent.geometry, size);
           if (asSent !== el && typeof el.thickness === 'number') {
             // The thickness of the narrower mark is not sent along with the wider width.
             el.thickness = asSent.thickness;
           }
           send.push(el);
         }
-        const [kept, added] = [inOrder.map(wider), planned.map(wider)];
+        const [kept, added] = [inOrder.map(el => wider(atPageSize(el, heldBig))), planned.map(wider)];
         const all = [...send, ...added];
         if (!(await step('insertElements ' + all.length + ' in the small note', () => dev.insertElements(small, 0, all)))) {
           return 'insertElements';
@@ -2341,11 +1582,11 @@ export async function runTemplate(
     if (!inCopy) {
       throw new Stop('no-picture', 'the copy could not be read');
     }
-    // The copy is matched to the page item by item, by content: kind, layer, number and every plain field (review finding
-    // 5). The uuid is not compared: on the tablet the copy gave every item another one (TASK-0096, "Ids are made per read").
-    if (!holdsSameItems(items, inCopy, true)) {
+    // The copy is matched to the page item by item, by kind, layer and number only: copyFile made it, and its reads are not
+    // larger when those of the open page are (TASK-0194). The uuid is new with every read (TASK-0096).
+    if (inCopy.length !== items.length || !onlyCopiesOf(inCopy, items, true)) {
       const how = itemsCompared(items, inCopy);
-      dev.log('template: the copy does not hold the page: ' + how + '; ' + (contentDiffers(inCopy, items, false) ?? 'the same items'));
+      dev.log('template: the copy does not hold the page: ' + how);
       throw new Stop('no-picture', 'the copy does not hold the page: ' + how);
     }
     // The single items go first, in one call, while their numbers are still those of the read: emptying a layer first
@@ -2360,7 +1601,8 @@ export async function runTemplate(
       }
     }
     const left = await step('read copy again', () => dev.elements(copyPath, open.page, true), v => (v ? v.length + ' items' : 'failed'));
-    const keptItems = items.filter(goes);
+    // Copy is compared with copy from here on.
+    const keptItems = inCopy.filter(goes);
     if (!left) {
       throw new Stop('no-picture', 'the copy could not be read again');
     }
@@ -2369,8 +1611,7 @@ export async function runTemplate(
       dev.log('template: the copy holds other items than the picture keeps: ' + how + '; ' + (contentDiffers(left, keptItems, false) ?? 'the same items'));
       throw new Stop('no-picture', 'the copy holds other items than the picture keeps: ' + how);
     }
-    const held = await whitesOverBorders(copyPath, left, layers);
-    const white = background === 'white' ? await whitePageInCopy(copyPath, held, layers) : null;
+    const white = background === 'white' ? await whitePageInCopy(copyPath, left, layers) : null;
     const picturePage = white ? white.page : open.page;
     // The picture stays in the plugin's own folder after the run, and the next run writes it again (templatePicturePath).
     // It is deleted before it is written, so an old picture is never taken for a new one.
@@ -2396,89 +1637,8 @@ export async function runTemplate(
     return (a, b) => stack.indexOf(a.layerNum as number) - stack.indexOf(b.layerNum as number) || (place.get(copyKey(a)) as number) - (place.get(copyKey(b)) as number);
   }
 
-  /** The order in the picture when the user's border lines are in it (TASK-0130): theirs, the white marks, the rest. */
-  function rank(el: DeviceElement): number {
-    if (isUserLine(el)) {
-      return 0;
-    }
-    return isWhite(el) ? 1 : 2;
-  }
 
-  function isWhite(el: DeviceElement): boolean {
-    const tag = readTag(el.userData);
-    return isOwnItem(el) && !!tag && isWhiteMarkPart(tag.part);
-  }
 
-  /**
-   * A copy of the note shows the items by layer, so a border line of the user's on a layer above (Main Layer, with the
-   * panel layer under it) would show over the white mark that takes it away. Then this plugin's items are taken off the
-   * copy and put on again on the top layer that holds such a line, the white marks first, which lays them over it. Gives
-   * the items the copy then holds; `kept` when there is nothing to move. Only the copy changes.
-   */
-  async function whitesOverBorders(copyPath: string, kept: DeviceElement[], layers: Layer[]): Promise<DeviceElement[]> {
-    const theirs = kept.filter(isUserLine);
-    const stacked = stackOrder(layers, kept);
-    const segment = (el: DeviceElement) => {
-      const geo = el.geometry as {points: {x: number; y: number}[]; penWidth?: number};
-      return {a: geo.points[0], b: geo.points[geo.points.length - 1], width: (geo.penWidth ?? 0) / PEN_UNITS_PER_PX};
-    };
-    const hidden = kept.filter(el => isWhite(el) && theirs.some(line => stacked(el, line) < 0 && runsAlong(segment(el), segment(line), true)));
-    if (hidden.length === 0) {
-      return kept;
-    }
-    /** Stops the run, with the reason in the device log. */
-    function fail(why: string): never {
-      dev.log('template: the white marks are not over your lines: ' + why);
-      throw new Stop('no-picture', 'the white marks could not be put over your lines');
-    }
-    const layerId = [...theirs].sort(stacked)[theirs.length - 1].layerNum as number;
-    const own = kept.filter(isOwnItem).sort((a, b) => rank(a) - rank(b) || stacked(a, b));
-    const nums = own.map(el => el.numInPage as number).sort((a, b) => a - b);
-    // Read again, since the items with the counts are copies of the plugin's own and are never sent.
-    const read = await step('read copy, to put the white marks on top', () => dev.elements(copyPath, open.page, false), itemsSaid);
-    const byKey = new Map((read ?? []).map(el => [copyKey(el), el]));
-    // The Supernote gave the first line sent a low number, under the user's lines (the log of 2026-12-28). So one more
-    // copy of the first line is sent ahead of the others, and the lower of the two is deleted again.
-    const again = await step('read copy, for one spare line', () => dev.elements(copyPath, open.page, false), itemsSaid);
-    const spare = (again ?? []).find(el => copyKey(el) === copyKey(own[0]));
-    const top = Math.max(0, ...kept.map(el => el.numInPage as number));
-    const send: DeviceElement[] = [];
-    for (const [item, el] of [[own[0], spare] as const, ...own.map(line => [line, byKey.get(copyKey(line))] as const)]) {
-      if (!el || copyContent(el, false) !== copyContent(item, false)) {
-        fail('an item did not read the same again');
-      }
-      el.pageNum = open.page;
-      el.layerNum = layerId;
-      el.numInPage = top + send.length + 1;
-      el.geometry = correctGeometry(el.geometry, open.size);
-      send.push(el);
-    }
-    const moved =
-      (await step('deleteElements ' + nums.length + ' own items in the copy', () => dev.deleteElements(copyPath, open.page, nums))) &&
-      (await step('insertElements ' + send.length + ' on layer ' + layerId + ' in the copy', () => dev.insertElements(copyPath, open.page, send)));
-    const withSpare = moved ? await step('read copy with the white marks on top', () => dev.elements(copyPath, open.page, true), itemsSaid) : null;
-    const twice = (withSpare ?? []).filter(el => isOwnItem(el) && el.userData === own[0].userData).sort((a, b) => (a.numInPage as number) - (b.numInPage as number));
-    if (twice.length !== 2) {
-      fail(withSpare ? 'the first line was read ' + twice.length + ' times, 2 expected' : 'the lines could not be put on the copy again');
-    }
-    const dropped = await step('deleteElements the spare line in the copy', () => dev.deleteElements(copyPath, open.page, [twice[0].numInPage as number]));
-    const now = dropped ? await step('read copy without the spare line', () => dev.elements(copyPath, open.page, true), itemsSaid) : null;
-    const rest = kept.filter(el => !isOwnItem(el));
-    const there = (now ?? []).filter(isOwnItem);
-    if (!now || !sameItemsRenumbered(rest, now.filter(el => !isOwnItem(el)))) {
-      fail('the other items of the copy do not read as before');
-    }
-    const unlike = there.some(el => el.layerNum !== layerId) ? 'a line is on another layer' : smallNoteDiffers(there, own);
-    if (unlike) {
-      fail(unlike);
-    }
-    const highest = Math.max(...now.filter(el => isUserLine(el) && el.layerNum === layerId).map(el => el.numInPage as number));
-    const low = there.filter(el => (el.numInPage as number) <= highest);
-    if (low.length > 0) {
-      fail(low.map(itemWords).join(', ') + ' lies under a line of yours, number ' + highest);
-    }
-    return [...now].sort((a, b) => (a.numInPage as number) - (b.numInPage as number));
-  }
 
   /**
    * Adds a white page after the open one in the copy of the note, puts the items the picture keeps (`kept`, as read from
@@ -2613,8 +1773,8 @@ export async function runTemplate(
    * Null when the page at `at` reads as `was` did: the same template and the items read then, alike in every field
    * compared (`holdsSameItems`; with `exact`, no other). The uuid is not compared (TASK-0096, "Ids are made per read").
    */
-  async function readsAs(at: number, was: PageRead, exact: boolean, what: string): Promise<string | null> {
-    const now = await readItems(note, at, 'read ' + what + ', for the proof');
+  async function readsAs(at: number, was: PageRead, exact: boolean, what: string, read?: DeviceElement[]): Promise<string | null> {
+    const now = read ?? (await readItems(note, at, 'read ' + what + ', for the proof'));
     const md5 = await readMd5(note, at, 'template of ' + what + ', for the proof');
     if (now && md5 !== null && md5 === was.md5 && holdsSameItems(was.items, now, exact)) {
       return null;
@@ -2623,63 +1783,6 @@ export async function runTemplate(
     const how = md5 === null ? 'its template could not be read' : !now ? 'its items could not be read' : md5 !== was.md5 ? 'its template is another' : itemsCompared(was.items, now);
     dev.log('template: ' + what + ' does not read as it did at the start: ' + how);
     return what + ' does not read as it did at the start';
-  }
-
-  /**
-   * The first pen stroke of `ink` whose lists cannot be checked (`inkTrouble`), against the item of the same key in
-   * `read`, a read with the counts; the reason goes to the device log. Null when every stroke can be checked.
-   */
-  function inksTrouble(ink: StrokeInk[], read: DeviceElement[], mustHavePoints: (el: DeviceElement) => boolean): {words: string; why: string} | null {
-    const byKey = new Map(read.map(el => [copyKey(el), el]));
-    for (const one of ink) {
-      const el = byKey.get(inkKey(one));
-      // A stroke with no item of its key is left to `inksDiffer`, which names it.
-      const trouble = el ? inkTrouble(one, el.pointCount, mustHavePoints(el)) : null;
-      if (trouble) {
-        dev.log('template: the pen strokes cannot be checked: ' + trouble.why);
-        return trouble;
-      }
-    }
-    return null;
-  }
-
-  /**
-   * What each pen stroke of a page draws (`StrokeInk`), with one log line that gives how many strokes and points were
-   * read, how long it took, and per list how many strokes had it read, not there and failed: "template: points of N
-   * strokes, M points, T ms (…); points 4 read, 0 not there, 0 failed; …". Null when the read fails or throws.
-   */
-  async function readInk(page: number, what: string): Promise<StrokeInk[] | null> {
-    const t0 = dev.now();
-    let ink: StrokeInk[] | null = null;
-    try {
-      ink = await dev.strokeInk(note, page);
-    } catch (e) {
-      dev.log('template: points of ' + what + ' threw: ' + (e instanceof Error ? e.message : String(e)));
-    }
-    if (!ink) {
-      readFailures += 1;
-      dev.log('template: points of ' + what + ': the read failed');
-      return null;
-    }
-    const points = ink.reduce((n, i) => n + (i.lists.points?.state === 'read' ? i.lists.points.values.length : 0), 0);
-    dev.log('template: points of ' + ink.length + ' strokes, ' + points + ' points, ' + (dev.now() - t0) + ' ms (' + what + '); ' + inkListCounts(ink));
-    return ink;
-  }
-
-  /**
-   * Logs how many ids (`uuid`) a second read of the open page repeats from the first (`first`), so a run on the tablet
-   * settles whether two reads of one open note give the same ids (TASK-0096, "Ids are made per read"). Nothing depends
-   * on it: a failed or throwing read is only logged.
-   */
-  async function logIdsOfTwoReads(first: DeviceElement[]): Promise<void> {
-    try {
-      const again = await step('read the open page a second time, for the ids', () => dev.elements(note, open.page, false), itemsSaid);
-      const ids = new Set(first.map(el => el.uuid).filter(id => typeof id === 'string' && id !== ''));
-      const same = (again ?? []).filter(el => typeof el.uuid === 'string' && ids.has(el.uuid)).length;
-      dev.log('template: ids of two reads of the open page: ' + (again ? same + ' of ' + first.length + ' the same' : 'the second read failed'));
-    } catch {
-      dev.log('template: ids of two reads of the open page: the second read threw');
-    }
   }
 
   /**
@@ -2717,7 +1820,7 @@ export async function runTemplate(
       roles.push('open');
     }
     // Only items alike in every field to items the run sent: a page with anything else is never called the new page.
-    if (pictureMd5 && md5 === pictureMd5 && onlyCopiesOf(items, handed, false, false) && contentDiffers(items, handed, false, false, true) === null) {
+    if (pictureMd5 && md5 === pictureMd5 && onlyCopiesOf(items, handed, false, false) && contentDiffers(items, handed, false, false) === null) {
       roles.push('new');
     }
     if (same(nextAtStart)) {
@@ -2758,7 +1861,7 @@ export async function runTemplate(
       return 'the page holds other items than the copies this run sent';
     }
     // Every item there must read like an original in every plain field, so ink the user added is never taken for a copy.
-    const unlike = contentDiffers(there, handed, false, exact, true);
+    const unlike = contentDiffers(there, handed, false, exact);
     return unlike ? 'a copy on the page differs from its original: ' + unlike : null;
   }
 
@@ -2777,7 +1880,7 @@ export async function runTemplate(
    *    the picture while holding only items like the copies (`likeTheNewPage`).
    * 7. The page before the open one, if any, reads exactly as it did at the start (review A).
    */
-  async function noProof(newPage: number, before: number, handed: DeviceElement[], exact: boolean): Promise<NoProof | null> {
+  async function noProof(newPage: number, before: number, handed: DeviceElement[], exact: boolean, openRead?: DeviceElement[]): Promise<NoProof | null> {
     const no = (why: string, openChanged = false): NoProof => {
       dev.log('template: no proof that page ' + newPage + ' is the page this run added: ' + why);
       return {why, openChanged};
@@ -2789,7 +1892,7 @@ export async function runTemplate(
     if ((await readCount(note, 'page count, for the proof')) !== before + 1) {
       return no('the note does not have exactly one page more than before');
     }
-    if (await readsAs(open.page, start, exact, 'the open page')) {
+    if (await readsAs(open.page, start, exact, 'the open page', openRead)) {
       return no('the open page does not read as it did at the start', true);
     }
     const alike = likeTheNewPage(handed);
@@ -2805,36 +1908,6 @@ export async function runTemplate(
     }
     const notNew = await isNewPage(newPage, handed, exact);
     return notNew ? no(notNew) : null;
-  }
-
-  /**
-   * Which state the note is in after removeNotePage on the old page, read page by page (review findings 1 and 7).
-   * 'replaced': the note has as many pages as at the start, the new page is at the open page's place with the picture and
-   * every copy, the page that followed the old one follows it, and the page before the old one is still before it, each
-   * alike in every field compared (review A). So no page read reads as the old page: the new page shows the picture, and
-   * no page of the start that does could pass for it (`likeTheNewPage`). 'kept': nothing was removed, and `noProof` still holds for
-   * the new page after the old one. Otherwise what `AfterRemoval` says.
-   */
-  async function stateAfterReplacing(before: number, handed: DeviceElement[]): Promise<'replaced' | 'kept' | AfterRemoval> {
-    const failsBefore = readFailures;
-    const unknown = (why: string): AfterRemoval => {
-      dev.log('template: after removeNotePage: ' + why);
-      return readFailures > failsBefore ? 'unread' : 'unexpected';
-    };
-    const pages = await readCount(note, 'page count after removeNotePage');
-    dev.log('template: removeNotePage answered ' + removedAnswer + ', page count after it ' + pages);
-    if (pages === before + 1) {
-      const still = await noProof(open.page + 1, before, handed, true);
-      return still ? unknown('both pages should be there, but ' + still.why) : 'kept';
-    }
-    if (pages !== before || pages !== pagesAtStart) {
-      return unknown('the note has ' + pages + ' pages, not ' + pagesAtStart);
-    }
-    const why =
-      (await isNewPage(open.page, handed, true)) ??
-      (nextAtStart ? await readsAs(open.page + 1, nextAtStart, true, 'the page that followed the old one') : null) ??
-      (prevAtStart ? await readsAs(open.page - 1, prevAtStart, true, 'the page before the old one') : null);
-    return why ? unknown(why) : 'replaced';
   }
 
   /**
@@ -2871,7 +1944,7 @@ export async function runTemplate(
    */
   async function nameOfNewPage(newPage: number, handed: DeviceElement[]): Promise<number | null> {
     const there = await readItems(note, newPage, 'read the new page, to name it');
-    return there && onlyCopiesOf(there, handed, false, false) && contentDiffers(there, handed, false, false, true) === null ? newPage + 1 : null;
+    return there && onlyCopiesOf(there, handed, false, false) && contentDiffers(there, handed, false, false) === null ? newPage + 1 : null;
   }
 
   /**

@@ -212,8 +212,8 @@ it('a long row of taps on every page, then Cancel, writes nothing to the note bu
   await press('Dark grey');
   await press('Border width');
   await press('0.8');
-  await press('Horizontal gap +');
   await press('Vertical gap +');
+  await press('Horizontal gap +');
   mockSaves = 2;
   await press('Clear drawing');
   await back();
@@ -221,7 +221,7 @@ it('a long row of taps on every page, then Cancel, writes nothing to the note bu
   await press('Start again');
   await press('Undo');
   await press('Layout');
-  await press('2 rows');
+  await press('2 rows: 1 and 2 panels');
   layPicture();
   await press('Template');
   await press('Layer');

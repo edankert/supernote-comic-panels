@@ -16,10 +16,11 @@
 import {heldMiddle, isConvexRegion, isRectangle, plannedLines, removedPageLines, type LineGrip, type LineOptions} from '../src/edits';
 import type {Point, Size} from '../src/geometry';
 import type {InkPixels} from '../src/inkPixels';
-import {LAYOUTS, sameMargins, type LayoutId} from '../src/layouts';
+import {sameMargins, type LayoutId} from '../src/layouts';
 import type {PanelSources, ReadElement} from '../src/panels';
 import {applyPageStrokes, emptyGrid, type PageStroke} from '../src/pixels';
 import {LINE_REACH_PX, pageLinesFor, writeTag} from '../src/plan';
+import {FIRST_LAYOUTS} from './plainGrids';
 import * as requests from '../src/requests';
 import type {Attempt, Plan, PlanOn, PlanPage, PlanStore, SettingChange} from '../src/requests';
 import {firstDifference, probe, tapsOver} from './bothWays';
@@ -246,7 +247,7 @@ export function randomCase(seed: number): Case {
         presses.push({do: 'grid', select: select(), across: 1 + Math.floor(next() * 3), down: 1 + Math.floor(next() * 3), options: options()});
         break;
       case 'layout':
-        presses.push({do: 'layout', select: [{x: page.size.width / 2, y: page.size.height / 2}], layout: pick(LAYOUTS).id, options: options()});
+        presses.push({do: 'layout', select: [{x: page.size.width / 2, y: page.size.height / 2}], layout: pick(FIRST_LAYOUTS), options: options()});
         break;
       case 'merge':
         presses.push({do: 'merge', select: Array.from({length: 2 + Math.floor(next() * 2)}, point), options: options()});

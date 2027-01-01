@@ -32,10 +32,10 @@ it('the column shows the middle of the whole border, and the grips and the old p
   let grips!: TestRenderer.ReactTestRenderer;
   let column!: TestRenderer.ReactTestRenderer;
   act(() => {
-    column = TestRenderer.create(<Tools on grid={null} onNumbers={() => {}} outer={false} held={held} slants onStep={() => {}} />);
+    column = TestRenderer.create(<Tools on grid={null} onNumbers={() => {}} outer={false} held={held} point="middle" slants onStep={() => {}} />);
     grips = TestRenderer.create(<LineGrips held={held} page={SIZE} scale={SCALE} slants working={false} snap={false} targets={heldSnapTargets(plan, ref)} onMoved={() => true} />);
   });
-  expect(rows(column).slice(0, 2)).toEqual(['X − 400 px +', 'Y − 500 px +']);
+  expect(rows(column)).toEqual(['Selected − 500 px +', 'Angle − 0° +']);
   const grip = (label: string) => grips.root.findAll(n => n.props.accessibilityLabel === label && typeof n.props.onResponderGrant === 'function')[0].props;
   const labels = grips.root.findAll(n => typeof n.props.onResponderGrant === 'function' && typeof n.type === 'string').map(n => n.props.accessibilityLabel);
   expect(labels).toHaveLength(3);
@@ -47,8 +47,8 @@ it('the column shows the middle of the whole border, and the grips and the old p
   expect(oldPlaces()).toEqual([[100, 700]]);
   const last = told[told.length - 1]!;
   expect(last.ends.map(e => [Math.round(e.x), Math.round(e.y)])).toEqual([[100, 500], [700, 560]]);
-  expect(last.degrees).toBeCloseTo((Math.atan2(60, 600) * 180) / Math.PI, 1);
-  expect(rows(column)[1]).toContain('530 px');
+  // The dragged end is selected: the row says where it lies.
+  expect(rows(column)[0]).toContain('560 px');
   act(() => grip(labels[1]).onResponderRelease(at(100, 100 + 60 * SCALE)));
   stop();
   act(() => {

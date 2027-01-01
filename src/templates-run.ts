@@ -32,6 +32,8 @@ export interface TemplateFilesDevice {
   saveNote(): Promise<boolean>;
   pageCount(notePath: string): Promise<number | null>;
   insertPage(notePath: string, page: number, template: string): Promise<boolean>;
+  /** The size of a page, or null. Asked only after a page was added to a landscape note. */
+  pageSize(notePath: string, page: number): Promise<{width: number; height: number} | null>;
   reload(): Promise<boolean>;
   wait(ms: number): Promise<void>;
   log(text: string): void;
@@ -145,7 +147,7 @@ export type AddPageResult = {outcome: 'added'; page: number} | {outcome: 'no' | 
  * before and after, and the note is reloaded. The open page stays open and no page is ever removed. `page` is the new
  * page's number as the user counts, from 1.
  */
-export async function addTemplatePage(dev: TemplateFilesDevice, open: {filePath: string; page: number}, template: string): Promise<AddPageResult> {
+export async function addTemplatePage(dev: TemplateFilesDevice, open: {filePath: string; page: number; size?: {width: number; height: number}}, template: string): Promise<AddPageResult> {
   if (!isTemplateFile(template) || !(await dev.ask(ADD_TEMPLATE_PAGE_QUESTION, ADD_WORD))) {
     return {outcome: 'no'};
   }
@@ -162,6 +164,12 @@ export async function addTemplatePage(dev: TemplateFilesDevice, open: {filePath:
   await dev.insertPage(open.filePath, open.page + 1, template);
   if ((await dev.pageCount(open.filePath)) !== before + 1) {
     return {outcome: 'failed'};
+  }
+  // Which size and direction the Supernote gives a page from a template on a landscape page, a template saved upright
+  // included, was never seen: the log says it (TASK-0185, RISK-0017). Nothing is removed here whatever it says.
+  if (open.size && open.size.width > open.size.height) {
+    const made = await dev.pageSize(open.filePath, open.page + 1);
+    dev.log('page added with ' + template + ': the open page is ' + open.size.width + ' x ' + open.size.height + ', the new page ' + (made ? made.width + ' x ' + made.height : 'not known'));
   }
   await dev.reload();
   await dev.wait(ADD_PAGE_WAIT_MS);

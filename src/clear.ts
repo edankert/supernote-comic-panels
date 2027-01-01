@@ -58,7 +58,7 @@ export type Item = {
 };
 
 /** Where a stroke with no points lies: its outline `contoursSrc`, else its box; nothing when it has neither. */
-function placeOfErased(contours: unknown, box: unknown): Point[][] {
+export function placeOfErased(contours: unknown, box: unknown): Point[][] {
   const shapes = (Array.isArray(contours) ? contours : []).map(c => (Array.isArray(c) ? c.filter(finite) : [])).filter(c => c.length >= 3);
   if (shapes.length > 0) {
     return shapes;

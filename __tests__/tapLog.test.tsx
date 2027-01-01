@@ -197,10 +197,13 @@ describe('the working page writes the lines', () => {
       'CPTIME open: started',
       'CPTIME open: readCurrentPage N ms',
       'CPTIME open: saveNote N ms',
+      // Beside the other reads: the shapes kept in the background picture (TASK-0211).
+      'CPTIME open: readBackgroundText N ms',
       'CPTIME open: readLayers N ms',
       'CPTIME open: makePagePicture N ms',
       'CPTIME open: readOwnElements N ms',
       'CPTIME open: readPageElements N ms',
+      'CPTIME open: panels read from the page, because the background picture could not be read',
       'CPTIME open: readTemplateMap N ms',
       'CPTIME open: page shown after N ms, usable after N ms',
       'CPTIME open: readTemplateFacts N ms',
@@ -209,6 +212,8 @@ describe('the working page writes the lines', () => {
 
   it('each tap writes one line with its kind and its times', async () => {
     await open();
+    // The page is read in idle time, which the turns of `settle` alone do not always reach.
+    await wait(30);
     jest.mocked(console.log).mockClear();
     const left = (i: number) => ({x: middleOf(rects[i]).x - 200, y: middleOf(rects[i]).y});
     await tap(left(8));

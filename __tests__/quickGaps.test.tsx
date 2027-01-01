@@ -4,10 +4,11 @@
  * @format
  */
 import React from 'react';
-import {Pressable, Text, TextInput, View} from 'react-native';
+import {Pressable, Text, View} from 'react-native';
 import TestRenderer, {act} from 'react-test-renderer';
 import {untilDue, watchTimers} from '../testing/untilDue';
 import type {Point, Rect} from '../src/geometry';
+import {fieldNamed, fieldValue, openField} from '../testing/fields';
 
 type El = {
   numInPage: number;
@@ -287,10 +288,10 @@ const layPicture = () => {
     );
   }
 };
-const field = (name: string) => tree.root.findAllByType(TextInput).find(i => i.props.accessibilityLabel === name)!;
-const value = (name: string) => field(name).props.value as string;
+const field = (name: string) => fieldNamed(tree.root, name)!;
+const value = (name: string) => fieldValue(tree.root, name);
 const typeOnly = async (name: string, text: string) => {
-  act(() => field(name).props.onFocus());
+  openField(tree.root, name);
   act(() => field(name).props.onChangeText(text));
   await settle();
 };
@@ -329,8 +330,8 @@ beforeEach(async () => {
   await settle();
   await openPage();
   // The settings are kept while the plugin runs: each test starts on 48 px.
-  await type('Horizontal gap', '48');
   await type('Vertical gap', '48');
+  await type('Horizontal gap', '48');
   // Draw draws lines on a layer.
   await press('Layer');
 });
@@ -354,24 +355,24 @@ it('quick taps show at once, and are planned once, after the pause, as one step 
   await press('Grid');
   await press('Columns +');
   const lines = planned();
-  await type('Horizontal gap', '40');
-  expect(value('Horizontal gap')).toBe('40 px');
-  await press('Horizontal gap +');
-  await press('Horizontal gap +');
-  await press('Horizontal gap +');
-  expect(value('Horizontal gap')).toBe('43 px');
+  await type('Vertical gap', '40');
+  expect(value('Vertical gap')).toBe('40 px');
+  await press('Vertical gap +');
+  await press('Vertical gap +');
+  await press('Vertical gap +');
+  expect(value('Vertical gap')).toBe('43 px');
   await pauseOver();
   // A gap for this page is not the gap for new pages (TASK-0166).
   expect(saved().gaps?.sideBySide).toBe(48);
   expect(planned()).toBe(lines);
   await press('Undo');
-  expect(value('Horizontal gap')).toBe('40 px');
+  expect(value('Vertical gap')).toBe('40 px');
 });
 
 it('Draw before the pause is over plans the waiting gap first, and draws it', async () => {
   await press('Grid');
   await press('Columns +');
-  await press('Horizontal gap −');
+  await press('Vertical gap −');
   await press('Draw');
   await settle();
   expect(drawnGap()).toBe(47);
@@ -380,17 +381,35 @@ it('Draw before the pause is over plans the waiting gap first, and draws it', as
 it('another button before the pause is over acts on the gap picked', async () => {
   await press('Grid');
   await press('Columns +');
-  await press('Horizontal gap +');
+  await press('Vertical gap +');
   await press('Undo');
   // Undo took back the gap, not the Grid before it.
-  expect(value('Horizontal gap')).toBe('48 px');
+  expect(value('Vertical gap')).toBe('48 px');
   expect(planned()).toBeGreaterThan(0);
+});
+
+it('panels on the page: the rows show their gap, and a pick changes it for the selected ones (TASK-0218)', async () => {
+  // Two panels on top of each other, whose borders lie 68 px apart.
+  ROWS.push([131, 1200], [1260, 2429]);
+  try {
+    await press('Cancel');
+    await openPage();
+    await type('Horizontal gap', '50');
+    await press('Select all');
+    expect(value('Horizontal gap')).toBe('68 px');
+    await type('Horizontal gap', '80');
+    expect(value('Horizontal gap')).toBe('80 px');
+    await press('Undo');
+    expect(value('Horizontal gap')).toBe('68 px');
+  } finally {
+    ROWS.length = 0;
+  }
 });
 
 it('a number typed in the column counts when Draw is tapped with the keyboard still open', async () => {
   await press('Grid');
   await press('Columns +');
-  await typeOnly('Horizontal gap', '61');
+  await typeOnly('Vertical gap', '61');
   await press('Draw');
   // The gap is planned in a frame of its own, and Draw runs after it.
   await settle();
@@ -405,21 +424,21 @@ it('margins and gaps typed, stepped and waiting for this page are not written, a
   await typeOnly('Right margin', '49');
   // Back with the keyboard still open: the page is left.
   await press('Back');
-  await type('Vertical gap', '49');
-  await press('Horizontal gap +');
+  await type('Horizontal gap', '49');
+  await press('Vertical gap +');
   // Closed before the pause is over.
   await press('Cancel');
   expect(mockFile.text).toBe(before);
 
   await openPage();
-  expect([value('Horizontal gap'), value('Vertical gap')]).toEqual(['48 px', '48 px']);
+  expect([value('Vertical gap'), value('Horizontal gap')]).toEqual(['48 px', '48 px']);
   await press('Page set-up');
   expect(['Top', 'Left', 'Bottom', 'Right'].map(s => value(s + ' margin'))).toEqual(['120 px', '120 px', '120 px', '120 px']);
   await press('Back');
 });
 
 it('a gap still waiting when the plugin is taken away is not written', async () => {
-  await press('Horizontal gap −');
+  await press('Vertical gap −');
   const before = mockFile.text;
   act(() => tree.unmount());
   await settle();

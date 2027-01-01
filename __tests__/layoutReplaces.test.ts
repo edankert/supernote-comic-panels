@@ -1,7 +1,8 @@
 /** TASK-0103: a layout can be picked on any page. It replaces every panel: Start again and the layout are one press, and one Undo takes both back. */
+import '../testing/plainGrids';
 import {plannedLines, type PageLine} from '../src/edits';
 import type {Point, Rect} from '../src/geometry';
-import {LAYOUTS, sameGaps, sameMargins} from '../src/layouts';
+import {UPRIGHT_LAYOUTS, sameGaps, sameMargins} from '../src/layouts';
 import type {ReadElement} from '../src/panels';
 import {applyPageStrokes, emptyGrid, type CellGrid, type PageStroke} from '../src/pixels';
 import {LAYOUT_REPLACES_MESSAGE, LAYOUT_TEMPLATE_STAYS_MESSAGE, layoutBandLine, pageLinesFor, writeTag} from '../src/plan';
@@ -102,7 +103,7 @@ describe('a layout replaces every panel of the page (TASK-0103)', () => {
   });
 
   it.each(pages)('on a page with %s the pick plans the same as Start again and then the layout, as one step', (_name, make, linesOf) => {
-    for (const layout of [LAYOUTS[0].id, LAYOUTS[LAYOUTS.length - 1].id, 'rows2' as const]) {
+    for (const layout of [UPRIGHT_LAYOUTS[0].id, UPRIGHT_LAYOUTS[UPRIGHT_LAYOUTS.length - 1].id, 'rows2' as const]) {
       const page = make();
       const lines = linesOf(page);
       const one = done(replaceWithLayout(emptyPlan(page), blankPage(), lines, layout, NOW, [{x: 200, y: 500}]));
@@ -134,9 +135,9 @@ describe('a layout replaces every panel of the page (TASK-0103)', () => {
     const page = ownPage([LEFT_BOX, RIGHT_BOX]);
     const first = done(replaceWithLayout(emptyPlan(page), blankPage(), page.lines, 'rows2', NOW, []));
     expect(layoutInPlace(first.plan, first.selection)).toBe(true);
-    const second = done(pressWay(first.plan, first.selection, {kind: 'layout', layout: 'wideTop'}, NOW));
+    const second = done(pressWay(first.plan, first.selection, {kind: 'layout', layout: 'up:AA/BC'}, NOW));
     expect(kinds(second.plan)).toEqual(['start', 'layout']);
-    expect(second.plan.steps[1].request).toMatchObject({kind: 'layout', layout: 'wideTop'});
+    expect(second.plan.steps[1].request).toMatchObject({kind: 'layout', layout: 'up:AA/BC'});
     // The start of the first pick still takes away the old panels' lines.
     expect(second.plan.steps[0]).toBe(first.plan.steps[0]);
     // Undo, once for each pick, comes back to the old page.

@@ -4,7 +4,7 @@
  */
 import type {KeptShape} from '../src/edits';
 import {isShapeMarkPart, readTag, writeTag} from '../src/plan';
-import {MARK_TAG_MAX, nextShapeMark, readShapeMark, shapeMarkSettings} from '../src/shapeMark';
+import {MARK_TAG_MAX, nextShapeMark, readShapeBlock, readShapeMark, shapeBlockText, shapeMarkSettings} from '../src/shapeMark';
 
 const SIZE = {width: 1920, height: 2560};
 
@@ -102,5 +102,33 @@ describe('the mark a Draw puts in', () => {
     const later = 'cp1|zzzzzz|s2|7|something new';
     const next = nextShapeMark([item(later), item(tagOf(1, []))], SIZE, one)!;
     expect(next.settings.split('|')[0]).toBe('8');
+  });
+});
+
+describe('the same shapes inside the background picture (TASK-0211)', () => {
+  it('come back from their text, also more than a tag has room for', () => {
+    const many = Array.from({length: 60}, (_, i) => shape(10 + i, 20, 100, 100));
+    expect(shapeBlockText(SIZE, many).length).toBeGreaterThan(MARK_TAG_MAX);
+    expect(readShapeBlock(shapeBlockText(SIZE, many), SIZE)).toEqual(many);
+    expect(shapeBlockText(SIZE, [slanted]).startsWith('s1|1|1920x2560|')).toBe(true);
+  });
+
+  it('are none when the text is missing, damaged, of an unknown version or for another page size', () => {
+    const good = shapeBlockText(SIZE, [slanted]);
+    for (const bad of [null, '', good.slice(0, -1), good.replace('s1|', 's9|'), good.replace('900', '901')]) {
+      expect(readShapeBlock(bad, SIZE)).toEqual([]);
+    }
+    expect(readShapeBlock(good, {width: 1404, height: 1872})).toEqual([]);
+  });
+
+  it('are overruled by an empty mark when no panel is without a border and no mark says so already', () => {
+    const under = [shape(100, 100)];
+    expect(nextShapeMark([], SIZE, [], false)).toBeNull();
+    const mark = nextShapeMark([], SIZE, [], false, under)!;
+    expect(readShapeMark([item(writeTag('k3x9a2', 's1') + '|' + mark.settings)], SIZE)?.shapes).toEqual([]);
+    const empty = [item(tagOf(2, []))];
+    expect(nextShapeMark(empty, SIZE, [], false, under)).toBeNull();
+    // Unless this Draw takes the marks away.
+    expect(nextShapeMark(empty, SIZE, [], false, under, true)).not.toBeNull();
   });
 });

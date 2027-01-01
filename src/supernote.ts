@@ -3,8 +3,9 @@
  * layouts.ts and clear.ts.
  */
 import {Inflate} from 'pako';
-import {NativeModules, Vibration} from 'react-native';
+import {Dimensions, NativeModules, Vibration} from 'react-native';
 import {readRunMarkText, writeRunMarkText} from './supernote-settings';
+import {BACKUP_FILE} from './backup';
 export {readSettingsText, writeSettingsText} from './supernote-settings';
 import {FileUtils, NativeUIUtils, PluginCommAPI, PluginFileAPI, PluginManager, PluginNoteAPI} from 'sn-plugin-lib';
 import {headingNumbers, recountClears, toItem, type Item, type RawElement} from './clear';
@@ -12,18 +13,19 @@ import type {Margins} from './layouts';
 import {EMPTY_PAGE_MARGIN, clearPanels, plannedClears, plannedLines, removedPageLines, type PageLines, type PlannedChange} from './edits';
 import type {Point, Rect, Size} from './geometry';
 import {tagMarkOf, type ReadElement} from './panels';
+import type {PictureSpec} from './panel-picture';
 import {SHAPE_MARK_EVERY_PART, SHAPE_MARK_PART, SHAPE_MARK_POINTS, freshShapeMark, nextShapeMark, readShapeMark, shapeMarkLasso, type Marked} from './shapeMark';
 import type {KeptShape} from './edits';
-import {inkPixelsFromBits, inkPixelsFromGrid, type InkPixels} from './inkPixels';
+import {inkPixelsFromBits, inkPixelsFromGrid, withGreys, type InkPixels} from './inkPixels';
 import {CELL, PEN_UNITS_PER_PX, inkMapRows, parsePng, templateWalls, unpackInkBits, type CellGrid} from './pixels';
 import {decodeBase64} from './note-file';
 import {REBUILD_PROBLEMS, runRebuild, type DeviceStroke, type ListName, type OpenNoteFile, type RebuildAsk, type RebuildDevice, type RebuildReport} from './rebuild-run';
 import {goesInSave, saveBackground, type SaveTicks} from './savePicture';
-import {encodeBase64} from './sticker-file';
-import {TAP_NEEDED} from './carry-run';
+import {encodeBase64, stickerInkStart} from './sticker-file';
+import {backgroundTexts, brokenOff, fromHex, noteRefusal, noteVersion, NOTE_VERSION, type AppendMark, type ByteReader} from './note-background';
 import {MAIN_LAYER_ID, type PictureBackground, type TemplateChoices, type TemplateElement, type TemplateReport} from './template';
 import {deleteHalfSaved, isTemplateFile, type TemplateFilesDevice} from './templates-run';
-import {INK_LISTS, isInFolder, runTemplate, type DeviceElement, type InkAlong, type InkList, type InkListName, type LookAnswer, type StrokeInk, type TemplateDevice} from './template-run';
+import {isInFolder, runTemplate, type TextBlock, type DeviceElement, type TemplateDevice} from './template-run';
 import {
   CANCEL_WORD,
   CLEARS_CHANGED_MESSAGE,
@@ -60,6 +62,8 @@ import {
   awakeReleaseFailedLine,
   boundsOf,
   boxFor,
+  isLandscape,
+  stickerShift,
   boxMovedBack,
   drawRouteLine,
   type Turned,
@@ -77,10 +81,27 @@ import {
   lassoVerdict,
   newDrawingId,
   oldLinesLasso,
+  lassoSureToHold,
+  whiteReachesPast,
+  WHITE_PAST_PX,
   ownElementLogLine,
   pickableLayers,
   placement,
   placementLine,
+  stickerSize,
+  heldOtherWay,
+  heldBy,
+  heldFactor,
+  scaledElements,
+  drawnSize,
+  holdsSent,
+  largerRect,
+  shrunkShare,
+  fullSizeRect,
+  inPageUnits,
+  wrongSize,
+  readShare,
+  type StickerSize,
   SHIFT_AGREE_PX,
   plannedLineLogLine,
   readTag,
@@ -101,9 +122,11 @@ import {
   type OldLinesKept,
   type UndoWay,
   landingProblem,
+  type AcrossChoice,
 } from './plan';
 import type {CoverLine} from './coverLines';
-import {coverWork, isAtBottom, isOwnLayer, layerLines, whiteAfresh, whiteKeeper, whiteWork, type LayerLine, type PageItem, type WhiteRequest, type WhiteWork} from './drawWhite';
+import type {Replacement} from './panel-lines';
+import {coverWork, isOwnLayer, layerLines, whiteAfresh, whiteKeeper, whiteWork, type LayerLine, type PageItem, type WhiteRequest, type WhiteWork} from './drawWhite';
 import {correctPoint} from './straightLines';
 import {drawnWidth} from './whiteGaps';
 
@@ -215,11 +238,6 @@ export async function showScreen(): Promise<boolean> {
 export async function askUnfinished(text: string, close: string, openAgain: string): Promise<boolean | null> {
   const answer = await bareCall('draw: showRattaDialog', () => NativeUIUtils.showRattaDialog(text, close, openAgain, false));
   return typeof answer === 'boolean' ? answer : null;
-}
-
-/** The number of key words of a page, or null when it cannot be read. */
-export function readKeyWordCount(page: PageInfo): Promise<number | null> {
-  return templateDevice.keyWords(page.filePath, page.page).catch(() => null);
 }
 
 /** Who hears about each step of a draw: the screen, to show what is happening. */
@@ -533,6 +551,7 @@ export async function readPageItems(page: PageInfo, label: string = 'Reading the
   const list = await listElements(page, save);
   const headings = headingNumbers(list as RawElement[]);
   const items: Item[] = [];
+  const held = heldBy(Dimensions.get('window'), page.size);
   let shown = -1;
   for (const [i, el] of list.entries()) {
     let points: Point[] | null = null;
@@ -544,7 +563,10 @@ export async function readPageItems(page: PageInfo, label: string = 'Reading the
       }
     }
     const contours = outlines && points?.length === 0 ? await outlineOf(el?.contoursSrc) : null;
-    items.push(toItem(el as RawElement, points, headings, contours));
+    // Only an erased stroke with no outline is placed by its box, which is given too large while held the other way.
+    const boxed = held !== 1 && points?.length === 0 && el.recognizeResult;
+    const raw = boxed ? {...el, recognizeResult: Object.fromEntries(Object.entries(el.recognizeResult as Record<string, number>).map(([k, v]) => [k, typeof v === 'number' ? v / held : v]))} : el;
+    items.push(toItem(raw as RawElement, points, headings, contours));
     const block = Math.floor((i / Math.max(1, list.length)) * PROGRESS_BLOCKS);
     if (block !== shown) {
       shown = block;
@@ -621,41 +643,32 @@ export function isOnTop(layers: readonly Layer[], layerId: number): boolean {
   return layers.find(l => l.layerId >= 0)?.layerId === layerId;
 }
 
-/**
- * Moves the layer just above the background, under every other layer (TASK-0127), with the same one call as `raiseLayer`.
- */
-async function lowerLayer(page: PageInfo, layerId: number): Promise<{onBottom: 'already' | 'lowered' | 'failed'; layers: Layer[] | null}> {
-  const moved = await moveLayer(page, layerId, 'bottom');
-  return {onBottom: moved.state === 'moved' ? 'lowered' : moved.state, layers: moved.layers};
-}
-
 /** Puts the layer above every other layer (TASK-0121). */
 async function raiseLayer(page: PageInfo, layerId: number): Promise<{onTop: 'already' | 'raised' | 'failed'; layers: Layer[] | null}> {
-  const moved = await moveLayer(page, layerId, 'top');
+  const moved = await moveLayer(page, layerId);
   return {onTop: moved.state === 'moved' ? 'raised' : moved.state, layers: moved.layers};
 }
 
 /**
- * Puts the layer at one end of the layers, with one `sortLayers` call that names every layer, top first, and never the
+ * Puts the layer above every other layer, with one `sortLayers` call that names every layer, top first, and never the
  * background (-1). Nothing is called when it is there already, so no undo step is added. `getLayers` is asked again
  * afterwards; no reload, which would empty the Supernote's undo list.
  */
-async function moveLayer(page: PageInfo, layerId: number, end: 'top' | 'bottom'): Promise<{state: 'already' | 'moved' | 'failed'; layers: Layer[] | null}> {
-  const there = end === 'top' ? isOnTop : isAtBottom;
+async function moveLayer(page: PageInfo, layerId: number): Promise<{state: 'already' | 'moved' | 'failed'; layers: Layer[] | null}> {
   const read = () => resultOf<Layer[]>('draw: getLayers, for the layer order', () => PluginFileAPI.getLayers(page.filePath, page.page));
   try {
     const before = await read();
     if (!Array.isArray(before)) {
       return {state: 'failed', layers: null};
     }
-    if (there(before, layerId)) {
+    if (isOnTop(before, layerId)) {
       return {state: 'already', layers: before};
     }
     const others = before.map(l => l.layerId).filter(id => id >= 0 && id !== layerId);
-    const ids = end === 'top' ? [layerId, ...others] : [...others, layerId];
+    const ids = [layerId, ...others];
     const sorted = await logged<boolean>('draw: sortLayers ' + JSON.stringify(ids), () => PluginFileAPI.sortLayers(page.filePath, page.page, ids));
     const after = await read();
-    const done = worked(sorted) && Array.isArray(after) && there(after, layerId);
+    const done = worked(sorted) && Array.isArray(after) && isOnTop(after, layerId);
     return {state: done ? 'moved' : 'failed', layers: Array.isArray(after) ? after : null};
   } catch {
     // `logged` wrote the error; the lines stay where they are.
@@ -706,8 +719,19 @@ function closeLasso(): Promise<boolean> {
   return accepted('draw: setLassoBoxState ' + LASSO_CLOSED, () => PluginCommAPI.setLassoBoxState(LASSO_CLOSED));
 }
 
-/** Writes the elements to the plugin's sticker file, in their order. The file's path, or null when the device does not write it. */
-async function writeSticker(elements: Record<string, unknown>[]): Promise<string | null> {
+/** The element with its line `by` pixels further left; the one given is not changed. */
+function movedLeft(el: Record<string, unknown>, by: number): Record<string, unknown> {
+  const geometry = el.geometry as {points: Point[]} | undefined;
+  return geometry ? {...el, geometry: {...geometry, points: geometry.points.map(p => ({x: p.x - by, y: p.y}))}} : el;
+}
+
+/**
+ * Writes the elements to the plugin's sticker file, in their order, `by` pixels further left (`stickerShift`: 0 on an
+ * upright page). The file's path, or null when the device does not write it.
+ */
+async function writeSticker(given: Record<string, unknown>[], by: number, k = 1): Promise<string | null> {
+  const moved = by === 0 ? given : given.map(el => movedLeft(el, by));
+  const elements = k === 1 ? moved : scaledElements(moved, k);
   try {
     const machineType = (await PluginManager.getDeviceType()) as unknown;
     const dir = (await PluginManager.getPluginDirPath()) as string | null | undefined;
@@ -724,6 +748,61 @@ async function writeSticker(elements: Record<string, unknown>[]): Promise<string
     logLine('sticker: ' + messageOf(e));
     return null;
   }
+}
+
+/** A sticker whose lines were made `k` times as large as on the page, the size of its file, and how far inside it the points begin. */
+type Larger = {k: number; file: Size; margin: Point};
+
+/** Where the points begin in a sticker file (`stickerInkStart`), or null when the file does not tell. */
+async function inkStartOf(path: string, shortPx: number): Promise<Point | null> {
+  try {
+    const open = await openNoteFile(path);
+    try {
+      return await stickerInkStart(open, shortPx);
+    } finally {
+      open.close();
+    }
+  } catch (e) {
+    logLine('sticker: where its lines begin was not read: ' + messageOf(e));
+    return null;
+  }
+}
+
+/**
+ * The sticker of a Draw. With the tablet held the other way than the note the page is shown larger, and the Supernote
+ * lays a sticker on that picture as it is; so the lines are made as much larger, and the sticker then comes in at full
+ * size. The file must hold them at that size (`holdsSent`); else the sticker is written as ever, comes in small and is
+ * made larger on the page (`placeSticker`). When white lines reach so far past the page that the file is known not to
+ * hold them (`whiteReachesPast`), the larger sticker is not made at all.
+ */
+async function writeStickerForView(given: Record<string, unknown>[], by: number, page: Size, hasLines: boolean): Promise<{path: string; larger?: Larger} | null> {
+  const k = hasLines && heldOtherWay(Dimensions.get('window'), page) ? heldFactor(page) : 1;
+  const larger = k === 1 ? [] : scaledElements(given.map(el => movedLeft(el, by)), k);
+  const past = k === 1 ? 0 : whiteReachesPast(larger, {width: page.width * k, height: page.height * k});
+  if (past > WHITE_PAST_PX) {
+    logLine(
+      'sticker: larger: not made, because a white line would reach ' + Math.round(past) +
+        ' px past the larger page, which its file was not seen to hold; it is written at the page size and made larger on the page',
+    );
+  } else if (k !== 1) {
+    const path = await writeSticker(given, by, k);
+    const file = path ? await stickerFileSize(path) : null;
+    const sent = drawnSize(larger);
+    const said =
+      'sticker: larger: the lines ' + Math.round(k * 1000) / 1000 + ' times as large, ' + Math.round(sent.width) + 'x' + Math.round(sent.height) +
+      ', the file ' + (file ? file.width + 'x' + file.height : 'not told');
+    if (path && file && holdsSent(file, sent)) {
+      // The file says where its points begin; else they are taken to lie in the middle of it.
+      const read = await inkStartOf(path, Math.min(page.width, page.height));
+      const points = boundsOf(larger.flatMap(el => (el as {geometry?: {points?: Point[]}}).geometry?.points ?? []));
+      const margin = read ?? {x: (file.width - (points.right - points.left)) / 2, y: (file.height - (points.bottom - points.top)) / 2};
+      logLine(said + ', its points begin ' + Math.round(margin.x) + ' and ' + Math.round(margin.y) + ' px inside' + (read ? '' : ', taken from its size'));
+      return {path, larger: {k, file, margin}};
+    }
+    logLine(said + (path ? '' : ', not written') + ', so it is written at the page size and made larger on the page');
+  }
+  const path = await writeSticker(given, by);
+  return path ? {path} : null;
 }
 
 /**
@@ -832,12 +911,16 @@ async function readShift(planned: {tag: string; a: Point; b: Point}[], size: Siz
     if (!Array.isArray(list)) {
       return {shift: null, held: null};
     }
-    const found = placement(planned, list, size);
+    const read = inPageUnits(planned, list, size);
+    if (read !== list) {
+      logLine('sticker: the selection gave the points of a landscape page in other units, which are turned back');
+    }
+    const found = placement(planned, read, size);
     const left = placementLine(found);
     if (left) {
       logLine(left);
     }
-    return {shift: found.shift, held: list};
+    return {shift: found.shift, held: read};
   } catch {
     return {shift: null, held: null};
   }
@@ -916,25 +999,32 @@ function shiftInList(planned: {tag: string; a: Point; b: Point}[], list: readonl
  * (TASK-0150). The Supernote can give the list as it was a moment before, so lines that seem off or are not found are read
  * again after a wait, and only two reads with the same shift say so. A read that fails or gives no answer changes nothing,
  * and no line is moved or taken away here. The selection cannot tell: after a move it still answers with the old box.
+ * The length of the lines is checked with the same reads (`wrongSize`, TASK-0188), and `after` is what was read last.
  */
 async function lieOff(
   planned: {tag: string; a: Point; b: Point}[],
   list: readonly LandedElement[] | null,
   again: () => Promise<readonly LandedElement[] | null>,
   size: Size,
-): Promise<boolean> {
+): Promise<{off: boolean; small: boolean; after: readonly LandedElement[] | null}> {
   if (!list) {
     logLine(placeLogLine(null));
-    return false;
+    return {off: false, small: false, after: null};
   }
   const first = shiftInList(planned, list, size);
-  if (first && !liesOff(first)) {
-    return false;
+  const firstSmall = wrongSize(planned, [...list]);
+  if (first && !liesOff(first) && !firstSmall) {
+    return {off: false, small: false, after: list};
   }
   await wait(READ_BACK_WAIT_MS);
-  const second = shiftInList(planned, await again(), size);
+  const next = await again();
+  const second = shiftInList(planned, next, size);
   const same = (a: number, b: number) => Math.abs(a - b) <= SHIFT_AGREE_PX;
-  return !!first && !!second && liesOff(second) && same(first.x, second.x) && same(first.y, second.y);
+  return {
+    off: !!first && !!second && liesOff(second) && same(first.x, second.x) && same(first.y, second.y),
+    small: firstSmall && !!next && wrongSize(planned, [...next]),
+    after: next ?? list,
+  };
 }
 
 /**
@@ -956,23 +1046,54 @@ async function holdsExactly(tags: readonly string[]): Promise<boolean> {
   }
 }
 
+/** How long the size of a sticker file is waited for; with no answer Draw goes by what it has (TASK-0188). */
+const STICKER_SIZE_LIMIT_MS = 5000;
+
+/** The full size of a sticker file, or null when it is refused, gives no answer in time or is no size. It stops nothing. */
+async function stickerFileSize(path: string): Promise<Size | null> {
+  try {
+    const res = await inTime(STICKER_SIZE_LIMIT_MS, 'the size of the sticker', logged<Size>('draw: getStickerSize', () => PluginCommAPI.getStickerSize(path)));
+    return worked(res) && res?.result && res.result.width > 0 && res.result.height > 0 ? res.result : null;
+  } catch (e) {
+    logLine('sticker: its size was not told: ' + messageOf(e));
+    return null;
+  }
+}
+
+/** What the log says about the size of a sticker, without what was read after it was placed (TASK-0188). */
+function sizeLine(bounds: Rect, box: Rect, size: StickerSize, asked: Rect): string {
+  const share = (v: number | null) => (v === null ? 'not told' : String(Math.round(v * 1000) / 1000));
+  return (
+    'sticker: size: box ' + JSON.stringify(box) + ', lines ' + Math.round(bounds.right - bounds.left) + 'x' + Math.round(bounds.bottom - bounds.top) +
+    ', by the sticker file ' + (size.file === undefined ? 'not asked' : share(size.file)) + ', by the box ' + share(size.box) + ', by the lines read back ' + share(size.lines) + ', by the window ' + share(size.window) +
+    ', used ' + share(size.used) + ', asked for ' + JSON.stringify(asked)
+  );
+}
+
 /**
  * Puts the sticker on the open layer and its lines in their place. This is one step for the Supernote's undo. When no
- * selection box comes, the sticker was not placed, so it is sent once more. The box is moved and never resized, because a
- * resize shrinks the lines by about 2 %. Where it goes: back by the shift read from the lines it holds, or, when they
- * cannot be read, with its middle on the middle of the lines. When the box cannot be moved, the new lines are taken away
+ * selection box comes, the sticker was not placed, so it is sent once more. The box is moved and not resized, because a
+ * resize changes the lines. The one exception is a sticker the Supernote put in small because the tablet is held the
+ * other way than the note (`stickerSize`, TASK-0188): its box is asked for at full size (`fullSizeRect`). A sticker whose lines were made larger for that (`larger`,
+ * `writeStickerForView`) is only moved, by its box and its file (`largerRect`, TASK-0191). Where another goes: back by the shift read from the lines it holds, turned back first on a
+ * landscape page (`inPageUnits`); only when they cannot be read, with its middle on the middle of the lines, which is wrong
+ * when white runs past the page edge, since the Supernote cuts the box there on some sides only (TASK-0189). When the box cannot be moved, the new lines are taken away
  * again and the answer is 'refused', but only when the selection still shows exactly the elements of the sticker
  * (`holdsExactly`); otherwise nothing is deleted. 'lost' means lines may be on the page that Draw could neither place nor
  * take away.
  */
-async function placeSticker(
+export async function placeSticker(
   page: PageInfo,
   stickerPath: string,
   planned: {tag: string; a: Point; b: Point}[],
   also: Point[] = [],
   /** The tag of every element of the sticker. */
   tags: string[] = planned.map(l => l.tag),
-): Promise<{undo: 'works' | 'refused' | 'lost'; step: string | null; held?: LandedElement[] | null} | {undo: 'turned'; turned: Turned; sent: boolean}> {
+  /** How far to the left of their places the lines were written into the sticker (`stickerShift`). */
+  by = 0,
+  /** Given when the lines were written larger than the page has them (`writeStickerForView`). */
+  larger?: Larger,
+): Promise<{undo: 'works' | 'refused' | 'lost'; step: string | null; held?: LandedElement[] | null; size?: string} | {undo: 'turned'; turned: Turned; sent: boolean}> {
   let box: Rect | null = null;
   for (let attempt = 1; attempt <= STICKER_TRIES && !box; attempt++) {
     if (attempt > 1) {
@@ -996,11 +1117,55 @@ async function placeSticker(
   if (turned) {
     return {undo: 'turned', turned, sent: true};
   }
-  const {shift, held} = await readShift(planned, page.size);
-  const rect = shift ? boxMovedBack(box, shift) : boxFor(boundsOf([...planned.flatMap(l => [l.a, l.b]), ...also]), box);
-  logLine('sticker: box ' + JSON.stringify(box) + ', placed by ' + (shift ? 'the lines read back, shift ' + JSON.stringify(shift) : 'its middle, so the lines may lie off') + ', to ' + JSON.stringify(rect));
+  // The lines are read where the sticker holds them, `by` pixels left of their places.
+  const written = by === 0 ? planned : planned.map(l => ({tag: l.tag, a: {x: l.a.x - by, y: l.a.y}, b: {x: l.b.x - by, y: l.b.y}}));
+  // The lines and the box are as large in the sticker as they were made, so they are told apart at that size.
+  const k = larger?.k ?? 1;
+  const times = (p: Point) => ({x: p.x * k, y: p.y * k});
+  const inSticker = larger ? written.map(l => ({tag: l.tag, a: times(l.a), b: times(l.b)})) : written;
+  const {shift, held} = await readShift(inSticker, page.size);
+  const bounds = boundsOf([...planned.flatMap(l => [l.a, l.b]), ...also]);
+  const inStickerBounds = larger ? {left: bounds.left * k, top: bounds.top * k, right: bounds.right * k, bottom: bounds.bottom * k} : bounds;
+  // A sticker of the mark alone, with no planned line in it, is only ever moved: it is found by its tag, wherever it lies.
+  const win = Dimensions.get('window');
+  let size = planned.every(l => isShapeMark(l.tag)) ? null : stickerSize(inSticker, held, inStickerBounds, box, page.size, win, larger?.file);
+  // The size of the file is asked for only when something speaks for a small sticker, so that a Draw with the tablet held
+  // like the note makes the calls it always made.
+  const small = shrunkShare(page.size);
+  if (size && !larger && (size.window === small || size.box === small || size.lines === small)) {
+    size = stickerSize(written, held, bounds, box, page.size, win, await stickerFileSize(stickerPath));
+    // Another wait, so the same question as before the box is moved or resized.
+    const since = await turnedAway(page);
+    if (since) {
+      return {undo: 'turned', turned: since, sent: true};
+    }
+  }
+  // A larger sticker goes by its box and its file alone: the lines read back are a little too large there.
+  const rect = larger
+    ? largerRect(bounds, larger.margin, box, larger.file, k)
+    : size && size.used !== 1
+      ? fullSizeRect(planned, held, bounds, box, page.size, size)
+      : shift
+        ? boxMovedBack(box, {x: shift.x - by, y: shift.y})
+        : boxFor(bounds, box, page.size);
+  const said = size ? sizeLine(inStickerBounds, box, size, rect) : undefined;
+  if (isLandscape(page.size)) {
+    // What a landscape page does is measured on one Manta only, so the log says it all (RISK-0017).
+    logLine('sticker: landscape page ' + page.size.width + 'x' + page.size.height + ', written ' + by + ' px further left, box ' + JSON.stringify(box) + ', shift read ' + JSON.stringify(shift) + ', to ' + JSON.stringify(rect));
+  }
+  if (larger) {
+    const moved = rect.right - rect.left === box.right - box.left && rect.bottom - rect.top === box.bottom - box.top;
+    logLine('sticker: box ' + JSON.stringify(box) + (moved ? ' came in at full size and is only moved, to ' : ' did not come in at full size, so it is asked for at full size, to ') + JSON.stringify(rect));
+  } else if (size && size.used !== 1) {
+    logLine('sticker: box ' + JSON.stringify(box) + ' was put in small, so it is asked for at full size, to ' + JSON.stringify(rect));
+  } else {
+    logLine('sticker: box ' + JSON.stringify(box) + ', placed by ' + (shift ? 'the lines read back, shift ' + JSON.stringify(shift) : 'its middle, so the lines may lie off') + ', to ' + JSON.stringify(rect));
+  }
   if (!sameBox(rect, box)) {
     if (!(await accepted('draw: resizeLassoRect ' + JSON.stringify(rect), () => PluginCommAPI.resizeLassoRect(rect)))) {
+      if (said) {
+        logLine(said + ', which the Supernote refused');
+      }
       const proven = await holdsExactly(tags);
       if (proven && (await accepted('draw: deleteLassoElements, the new lines', () => PluginCommAPI.deleteLassoElements()))) {
         return {undo: 'refused', step: 'resizeLassoRect'};
@@ -1011,10 +1176,13 @@ async function placeSticker(
   }
   await closeLasso();
   await wait(SETTLE_MS);
-  return {undo: 'works', step: null, held};
+  return {undo: 'works', step: null, held, size: said};
 }
 
 /** What Draw on the main page needs besides the planned changes. */
+/** A planned clear and the cells of its panel; null when it has none. */
+export type CountedClear = {layerIds: number[]; across: AcrossChoice; count: number; region: CellGrid | null};
+
 export type DrawPlanOptions = {
   /** The layer in the Layer row. */
   layer: LayerChoice;
@@ -1024,10 +1192,22 @@ export type DrawPlanOptions = {
    */
   white?: WhiteRequest;
   /**
-   * With "Template" (TASK-0127): the chosen layer goes just above the background when it holds only this plugin's lines,
-   * or when Draw makes it.
+   * With "Template" (TASK-0197): the Draw puts in no line and takes none away; it only removes what the planned clears say,
+   * and writes the mark when `kept` asks for one.
    */
-  lower?: boolean;
+  noLines?: boolean;
+  /**
+   * With "Layer" (TASK-0198): the lines of every side of every panel, and the lines of earlier Draws they take the place
+   * of (`panel-lines.ts`). They are drawn and taken away in place of those of the changes, whose white marks are not drawn.
+   */
+  replace?: Replacement;
+  /** Start again: the shape marks of the page, found in this Draw's fresh read, go too (TASK-0199). */
+  takeMarks?: boolean;
+  /**
+   * The planned clears with the cells of each one's panel already found, as the plan on outlines gives them
+   * (`countedClears` in outlineClear.ts, TASK-0199). Given, the clears of the changes are not read and no panel is looked for.
+   */
+  clears?: CountedClear[];
   /**
    * The walls the main page finds panels on, without the planned lines (`wallsForTicks` in plan.ts). Draw finds each
    * planned clear's panel on these walls with the changes planned before it (`clearPanels` in edits.ts).
@@ -1045,7 +1225,7 @@ export type DrawPlanOptions = {
    * What the mark that remembers the shape of panels without a border needs (`src/shapeMark.ts`, TASK-0117): every element
    * of the page as the main page read it, and the shapes of the panels without a border after the plan. Left out, no mark.
    */
-  kept?: {elements: Marked[]; shapes: KeptShape[]; every?: boolean};
+  kept?: {elements: Marked[]; shapes: KeptShape[]; every?: boolean; under?: KeptShape[]};
 };
 
 /**
@@ -1120,6 +1300,19 @@ async function beforeWriting<T>(ms: number, what: string, work: Promise<T>): Pro
   }
 }
 
+/** This plugin's shape marks on the page, as old lines a Draw takes away. */
+function shapeMarksOn(elements: Marked[]): ReturnType<typeof removedPageLines> {
+  return elements.flatMap((el, ref) => {
+    const tag = el.userData;
+    const points = (el as PageItem).geometry?.points;
+    if (typeof tag !== 'string' || !isShapeMark(tag) || !points || points.length < 2) {
+      return [];
+    }
+    const units = (el as {geometry?: {penWidth?: number}}).geometry?.penWidth ?? PEN_WIDTH_MIN;
+    return [{kind: 'page' as const, ref, tag, a: points[0], b: points[points.length - 1], units, widthPx: units / PEN_UNITS_PER_PX, penColor: WHITE_PEN, white: true}];
+  });
+}
+
 /** The steps of `drawPlan`. It fills `onError` once `insertLayer` may have opened another layer than the user's. */
 async function runDrawPlan(
   page: PageInfo,
@@ -1132,9 +1325,10 @@ async function runDrawPlan(
   if (!isNoteFile(page.filePath)) {
     throw new Error(NOTES_ONLY_MESSAGE);
   }
-  const planned = plannedLines(changes);
-  const clears = plannedClears(changes);
-  const old = removedPageLines(changes);
+  const planned = opts.noLines ? [] : opts.replace?.lines.map((l, i) => ({...l, part: 'b' + (i + 1)})) ?? plannedLines(changes);
+  const clears = opts.clears ?? plannedClears(changes);
+  // The marks Start again takes away are not lines, so they come from the changes either way.
+  let old: ReturnType<typeof removedPageLines> = opts.noLines ? [] : opts.replace ? [...opts.replace.old, ...removedPageLines(changes).filter(l => isShapeMark(l.tag))] : removedPageLines(changes);
   const white = opts.white ?? null;
   /** The black lines, which go in after the white, so the white may run under them. */
   const newBorders = planned.filter(l => !l.white).map(l => ({a: l.a, b: l.b, widthPx: l.units / PEN_UNITS_PER_PX}));
@@ -1145,7 +1339,7 @@ async function runDrawPlan(
    * The mark this Draw puts in, when the panels without a border are no longer as the page's mark has them, or when what it
    * says of the layer changes (TASK-0131), which is known only after the page is read.
    */
-  let mark = opts.kept ? nextShapeMark(opts.kept.elements, page.size, opts.kept.shapes) : null;
+  let mark = opts.kept ? nextShapeMark(opts.kept.elements, page.size, opts.kept.shapes, undefined, opts.kept.under, !!opts.takeMarks) : null;
   /** The old lines without the marks, which Start again takes away too: every count and every rule about borders is these. */
   const borders = old.filter(l => !isShapeMark(l.tag));
   const report: DrawPlanReport = {
@@ -1171,7 +1365,6 @@ async function runDrawPlan(
     whiteGaps: 0,
     coverLines: 0,
     onTop: null,
-    onBottom: null,
     sharedLayer: false,
     redrawn: 0,
   };
@@ -1188,7 +1381,7 @@ async function runDrawPlan(
     }
   };
   // A change can take old lines away and draw nothing new (such as Border off, TASK-0039).
-  if (lines.length === 0 && clears.length === 0 && old.length === 0 && !mark && !white && !opts.lower) {
+  if (lines.length === 0 && clears.length === 0 && old.length === 0 && !mark && !white) {
     return end('nothing');
   }
   const drawingId = newDrawingId();
@@ -1211,7 +1404,7 @@ async function runDrawPlan(
   }
   let layers: Layer[] = [];
   let target: {layerId: number; name: string; exists: boolean} | null = null;
-  if (lines.length > 0 || old.length > 0 || mark || white || opts.lower) {
+  if (lines.length > 0 || old.length > 0 || mark || white) {
     const layersRes = await beforeWriting(DRAW_READ_LIMIT_MS, 'the list of layers', logged<Layer[]>('draw: getLayers', () => PluginFileAPI.getLayers(page.filePath, page.page)));
     if (!layersRes?.success || !Array.isArray(layersRes.result)) {
       throw new Error('The Supernote did not list the layers of this page, so nothing was drawn.');
@@ -1231,9 +1424,6 @@ async function runDrawPlan(
    * that only takes lines away and lays no white keeps the layer they lie on, so the lasso can take them.
    */
   const panelLayer = white?.lay && white.panels.length > 0 ? resolveLayerChoice(layers, opts.layer) : null;
-  /** The layer that is to lie just above the background (TASK-0127). */
-  const lowLayer = opts.lower ? resolveLayerChoice(layers, opts.layer) : null;
-  const toLowerFirst = !!lowLayer?.exists && !isAtBottom(layers, lowLayer.layerId);
   /** The page as read after the save, when this Draw needs it. */
   let pageItems: PageItem[] = [];
   let pageElements: Marked[] = [];
@@ -1247,10 +1437,10 @@ async function runDrawPlan(
   let found: FoundOldLine[] = [];
   /** The other items on the chosen layer, which the lasso round the old lines must leave out (`lassoKeepOut`). */
   let keepOut: Rect[] = [];
-  if (clears.length > 0 || old.length > 0 || white || toLowerFirst) {
+  if (clears.length > 0 || old.length > 0 || white || opts.takeMarks) {
     const read = await beforeWriting(DRAW_PAGE_LIMIT_MS, 'the read of the page', timed('draw: read page', () => readPageItems(page, 'Checking the page', false)));
     if (clears.length > 0) {
-      const regions = clearPanels(opts.walls, page.size, opts.margin ?? EMPTY_PAGE_MARGIN, changes, opts.pageLines ?? null).map(p => p?.region ?? null);
+      const regions = opts.clears?.map(c => c.region) ?? clearPanels(opts.walls, page.size, opts.margin ?? EMPTY_PAGE_MARGIN, changes, opts.pageLines ?? null).map(p => p?.region ?? null);
       const recount = recountClears(read.items, clears, regions, opts.edgeLayers);
       report.recounts = recount.recounts.map(r => ({shown: r.shown, now: r.now}));
       if (!recount.same) {
@@ -1261,6 +1451,9 @@ async function runDrawPlan(
     }
     pageItems = read.elements as PageItem[];
     pageElements = read.elements as Marked[];
+    if (opts.takeMarks && !opts.noLines) {
+      old = [...old.filter(l => !isShapeMark(l.tag)), ...shapeMarksOn(pageElements)];
+    }
     if (white) {
       // From this fresh read, not the one of the opening: the layer may hold the user's drawing by now.
       const chosenHere = target ?? panelLayer;
@@ -1275,7 +1468,7 @@ async function runDrawPlan(
       if (white.lay && opts.kept) {
         // The layer holds every border when Draw covers every side of every panel on a layer of this plugin's lines only.
         every = white.panels.length > 0 && work.ownLayer && (!!opts.kept.every || !!readShapeMark(pageElements, page.size)?.every);
-        mark = nextShapeMark(opts.kept.elements, page.size, opts.kept.shapes, every);
+        mark = nextShapeMark(opts.kept.elements, page.size, opts.kept.shapes, every, opts.kept.under, !!opts.takeMarks);
       }
       report.oldGaps = work.stale.length;
       report.sharedLayer = !!panelLayer && !work.ownLayer;
@@ -1335,24 +1528,8 @@ async function runDrawPlan(
   const raise =
     panelLayer && work?.ownLayer && (target?.layerId === panelLayer.layerId || (panelLayer.exists && bordered(pageItems, panelLayer.layerId))) ? panelLayer : null;
   const toRaise = !!raise && raise.exists && !isOnTop(layers, raise.layerId);
-  /**
-   * The layer moved under the drawing: one Draw makes, or one that holds only this plugin's lines, when it holds border
-   * lines or gets some now.
-   */
-  const sink =
-    lowLayer &&
-    (!lowLayer.exists || isOwnLayer(pageItems, lowLayer.layerId)) &&
-    ((target?.layerId === lowLayer.layerId && drawn.length > 0) || (lowLayer.exists && bordered(pageItems, lowLayer.layerId)))
-      ? lowLayer
-      : null;
-  const toSink = !!sink && sink.exists && !isAtBottom(layers, sink.layerId);
-  if (drawn.length === 0 && gone.length === 0 && clears.length === 0 && !mark && !toRaise && !toSink) {
+  if (drawn.length === 0 && gone.length === 0 && clears.length === 0 && !mark && !toRaise) {
     return end('nothing');
-  }
-  if (!target && toSink && drawn.length === 0 && gone.length === 0 && clears.length === 0) {
-    target = sink;
-    report.layerName = sink!.name;
-    report.layerId = sink!.layerId;
   }
   if (!target && toRaise && drawn.length === 0 && gone.length === 0 && clears.length === 0) {
     target = raise;
@@ -1456,12 +1633,15 @@ async function runDrawPlan(
 
   /** True when the whole layer is taken and laid again. */
   let whole = false;
-  // A lasso round the old lines takes every line in its rectangle. When the read of the layer already shows one that stays
-  // lying wholly in it, that lasso would be refused, after a sticker written for nothing, so the whole layer is taken at once.
+  // A lasso round the old lines takes every line its rectangle touches. When the read of the layer already shows one that
+  // stays in it, that lasso would be refused, after a sticker written for nothing, so the whole layer is taken at once.
   const small = undo === 'works' && layer && foundBorders.length > 0 ? oldLinesLasso(foundBorders, page.size, keepOut) : null;
-  const inSmall = (p: Point) => !!small && p.x >= small.left && p.x <= small.right && p.y >= small.top && p.y <= small.bottom;
-  const crowded = !!layer?.some(l => !foundBorders.some(f => f.tag === l.tag) && inSmall(l.a) && inSmall(l.b));
+  const crowded = !!small && !!layer?.some(l => !foundBorders.some(f => f.tag === l.tag) && lassoSureToHold(small, l.a, l.b));
   if ((undo === 'neighbours' || crowded) && layer) {
+    logLine(
+      'draw: the whole layer is taken at once, because ' +
+        (crowded ? 'a lasso round the old lines would also hold a line that stays' : 'another line lies too close to the old lines for a lasso round them'),
+    );
     undo = 'works';
     whole = true;
   }
@@ -1471,8 +1651,19 @@ async function runDrawPlan(
     // A sticker's elements must name layer 0; the sticker lands on the open layer.
     elements = await build(laid, undo === 'works' ? STICKER_LAYER : target.layerId);
   }
+  /** How far to the left of their places the lines of a sticker are written: 0 but on a landscape page. */
+  const leftOf = (what: Laid): number =>
+    stickerShift(boundsOf([...what.lines.flatMap(l => [l.a, l.b]), ...(what.markLine?.points ?? [])]), page.size);
   // The sticker file is written before anything on the page changes, so most refusals come while the page is untouched.
   let stickerPath: string | null = null;
+  /** Set when the lines of that file were made larger than on the page (`writeStickerForView`). */
+  let larger: Larger | undefined;
+  /** The sticker of the elements as they are now; its path, or null when it was not written. */
+  const writeNew = async (): Promise<string | null> => {
+    const made = await writeStickerForView(elements, leftOf(laid), page.size, laid.lines.length > 0);
+    larger = made?.larger;
+    return made?.path ?? null;
+  };
   /** Back to the new lines alone, after the whole layer could not be used. Nothing has been deleted when this is called. */
   const freshAgain = async () => {
     whole = false;
@@ -1482,7 +1673,7 @@ async function runDrawPlan(
   };
   // With nothing new to draw there is no sticker: the lasso takes the old lines away, and one undo brings them back.
   if (undo === 'works' && elements.length > 0) {
-    stickerPath = await writeSticker(elements);
+    stickerPath = await writeNew();
     if (!stickerPath) {
       if (!whole && drawn.length === 0) {
         // Only the mark: it is left out, so the old lines still go with the lasso and no line is put in by the file.
@@ -1583,7 +1774,7 @@ async function runDrawPlan(
         if (layer && taken.step !== 'deleteLassoElements' && taken.step !== 'lassoElements') {
           laid = wholeLayer(layer);
           elements = await build(laid, STICKER_LAYER);
-          stickerPath = elements.length > 0 ? await writeSticker(elements) : null;
+          stickerPath = elements.length > 0 ? await writeNew() : null;
           if (stickerPath || elements.length === 0) {
             whole = true;
             undo = 'works';
@@ -1625,6 +1816,8 @@ async function runDrawPlan(
     }
   }
   let held: LandedElement[] | null = null;
+  /** The log's line about the size of the sticker, which gets what was read after it (TASK-0188). */
+  let sized: string | null = null;
   if (undo === 'works' && stickerPath) {
     if (laid.lines.length > 0) {
       say('draw', 'Drawing ' + laid.lines.length + (laid.lines.length === 1 ? ' line' : ' lines'), undefined, PLACE_SECONDS);
@@ -1636,6 +1829,8 @@ async function runDrawPlan(
       laid.markLine ? laid.markLine.points : [],
       // Every element of the sticker: its lines, and the mark.
       laid.lines.length > 0 ? [...laid.lines.map(l => l.tag), ...(laid.markLine ? [laid.markTag] : [])] : [laid.markTag],
+      leftOf(laid),
+      larger,
     );
     if (placed.undo === 'turned') {
       return stop(placed.turned, placed.sent);
@@ -1645,6 +1840,7 @@ async function runDrawPlan(
       undo = placed.undo;
       report.refusedStep = placed.step;
       held = placed.held ?? null;
+      sized = placed.size ?? null;
     }
   }
   if (undo === 'refused' && laid.lines.length === 0 && gone.length === 0 && clears.length === 0 && laid.markLine) {
@@ -1676,19 +1872,25 @@ async function runDrawPlan(
         report.landing = checked.landing;
         report.landedOn = checked.landedOn;
       }
-      if (await lieOff(laid.lines, await orNull(readPage()), () => orNull(freshRead()), page.size)) {
+      const lies = await lieOff(laid.lines, await orNull(readPage()), () => orNull(freshRead()), page.size);
+      if (lies.off) {
         report.misplaced = true;
       }
+      if (lies.small) {
+        report.wrongSize = true;
+      }
+      if (sized) {
+        const share = readShare(laid.lines, lies.after && [...lies.after]);
+        logLine(sized + ', read after: ' + (share === null ? 'no line found' : 'lines at ' + Math.round(share * 1000) / 1000 + ' of their length'));
+        sized = null;
+      }
     }
-    // The layer goes under the drawing only after the new lines are saved and known to lie on it.
-    if (undo === 'works' && sink && !landingProblem(report)) {
-      const lowered = kept ? await lowerLayer(page, sink.layerId) : null;
-      report.onBottom = lowered?.onBottom ?? 'failed';
-      report.onBottomName = sink.name;
-      layers = lowered?.layers ?? layers;
+    if (sized) {
+      logLine(sized + ', read after: nothing, the Draw did not get that far');
+      sized = null;
     }
     // The layer goes on top only after the new lines are saved and known to lie on it.
-    if (undo === 'works' && raise && !landingProblem(report)) {
+    if (undo === 'works' && raise && !landingProblem(report) && !report.wrongSize) {
       const raised = kept ? await raiseLayer(page, raise.layerId) : null;
       report.onTop = raised?.onTop ?? 'failed';
       report.onTopName = raise.name;
@@ -1743,12 +1945,6 @@ async function runDrawPlan(
     }
     report.inserted = lines.length;
     report.coverLines = coverParts.length;
-  }
-  if (sink) {
-    const lowered = await lowerLayer(page, sink.layerId);
-    report.onBottom = lowered.onBottom;
-    report.onBottomName = sink.name;
-    layers = lowered.layers ?? layers;
   }
   if (raise) {
     const raised = await raiseLayer(page, raise.layerId);
@@ -1873,7 +2069,7 @@ async function takeOldLines(
 // ---- The picture of the page ----------------------------------------------------------------------------------------
 
 type InkMap = CellGrid & {width: number; height: number};
-/** Ink maps by template md5. Module state survives closing and reopening the plugin screen, not a plugin restart. */
+/** Ink maps by the template's name and md5 and the size of the page. Module state survives closing and reopening the plugin screen, not a plugin restart. */
 const inkMaps = new Map<string, {map: InkMap; pixels: InkPixels | null}>();
 
 /**
@@ -1885,7 +2081,7 @@ export const TEMPLATE_DECODER_MODULE = 'ComicPanelsTemplateDecoder';
 const TEMPLATE_SECONDS_NATIVE = 1;
 
 /** The module's answer. `wallMs` comes only with the walls (a cell above 1): the time spent leaving out thin template lines. */
-type NativeInkMap = {width: number; height: number; cols: number; rows: number; cell: number; bits: string; ms: number; wallMs?: number};
+type NativeInkMap = {width: number; height: number; cols: number; rows: number; cell: number; bits: string; ms: number; wallMs?: number; dark?: string; light?: string};
 type NativeDecoder = {inkMapFromPng(path: string, cell: number): Promise<NativeInkMap>};
 
 /**
@@ -1930,7 +2126,8 @@ async function nativePixels(mod: NativeDecoder, path: string, width: number, hei
     if (!r || r.cell !== 1 || r.width !== width || r.height !== height || r.cols !== width || r.rows !== height) {
       throw new Error('the module answered pixels that do not match its picture');
     }
-    const pixels = inkPixelsFromBits(r.bits, width, height, line => logLine('panel: native pixels: ' + line));
+    const read = (bits: string) => inkPixelsFromBits(bits, width, height, line => logLine('panel: native pixels: ' + line));
+    const pixels = withGreys(read(r.bits), r.dark ? read(r.dark) : null, r.light ? read(r.light) : null);
     logLine('panel: native pixels ' + (Date.now() - t) + ' ms (in Kotlin ' + Math.round(r.ms) + ' ms)');
     return pixels;
   } catch (e) {
@@ -1954,7 +2151,8 @@ async function readTemplateInkMap(
   if (!info?.success || !info.result) {
     throw new Error('getNotePageTemplate failed: ' + describeError(info));
   }
-  const key = info.result.md5 || info.result.name || 'template';
+  // Every built-in template has the md5 "0" (seen on a Manta, TASK-0215), so the name and the size of the page count too.
+  const key = [info.result.name || 'template', info.result.md5 || '', page.size.width + 'x' + page.size.height].join('-');
   const hit = inkMaps.get(key);
   if (hit) {
     return {map: hit.map, pixels: hit.pixels, timings: {cached: true, generateMs: 0, readMs: 0, decodeMs: 0, strokesMs: null, strokeCount: null}};
@@ -2029,15 +2227,18 @@ export async function readTemplateMap(
   }
 }
 
-/** An element's drawn width in page pixels, from its `thickness`, or undefined. */
 /** A straight line's width on the page: a white mark of this plugin shows narrower than it was asked for (`drawnWidth`). */
-function shownWidthPx(el: Record<string, any>): number | undefined {
-  const w = strokeWidthPx(el);
+function shownWidthPx(el: Record<string, any>, held: number): number | undefined {
+  const w = strokeWidthPx(el, held);
   return w !== undefined && el.geometry?.penColor === WHITE_PEN && tagMarkOf(el.userData) !== null ? drawnWidth(w) : w;
 }
 
-function strokeWidthPx(el: Record<string, any>): number | undefined {
-  const t = typeof el?.thickness === 'number' ? el.thickness : typeof el?.geometry?.penWidth === 'number' ? el.geometry.penWidth : undefined;
+/**
+ * An element's drawn width in page pixels, or undefined: a line's `penWidth`, which is that of the page. A pen stroke has
+ * only its `thickness`, which the Supernote gives `held` times as large (`heldBy`, TASK-0194).
+ */
+function strokeWidthPx(el: Record<string, any>, held: number): number | undefined {
+  const t = typeof el?.geometry?.penWidth === 'number' ? el.geometry.penWidth : typeof el?.thickness === 'number' ? el.thickness / held : undefined;
   return t !== undefined && t > 0 ? t / PEN_UNITS_PER_PX : undefined;
 }
 
@@ -2075,20 +2276,25 @@ function logOrder(list: Record<string, any>[]): void {
 export async function readPageElements(page: PageInfo, listed?: Record<string, any>[]): Promise<ReadElement[]> {
   const list = listed ?? (await listElements(page, false));
   logOrder(list);
+  const held = heldBy(Dimensions.get('window'), page.size);
   const out: ReadElement[] = [];
   for (const [ref, el] of list.entries()) {
     // The place in the list, not the number in the page: see logOrder. The number stays in `el`, which the deletes use.
     const order = ref;
     const pts = el?.geometry?.points;
     if (Array.isArray(pts) && pts.length >= 2) {
-      out.push({ref, el, points: pts as Point[], white: el.geometry?.penColor === WHITE_PEN, order, straight: true, widthPx: shownWidthPx(el)});
+      // The walls read the thickness off the element (panels.ts), and held the other way it is given too large.
+      if (typeof el.geometry.penWidth === 'number' && el.geometry.penWidth > 0 && el.thickness !== el.geometry.penWidth) {
+        el.thickness = el.geometry.penWidth;
+      }
+      out.push({ref, el, points: pts as Point[], white: el.geometry?.penColor === WHITE_PEN, order, straight: true, widthPx: shownWidthPx(el, held)});
       continue;
     }
     const acc = el?.stroke?.points;
     if (el?.stroke?.penColor === WHITE_PEN && acc && typeof acc.size === 'function') {
       const n = await acc.size();
       const points = n > 0 ? ((await acc.getRange(0, n)) as Point[]) : [];
-      out.push({ref, el, points: points.length > 0 ? points : null, white: true, order, straight: false, widthPx: strokeWidthPx(el)});
+      out.push({ref, el, points: points.length > 0 ? points : null, white: true, order, straight: false, widthPx: strokeWidthPx(el, held)});
       continue;
     }
     out.push({ref, el, points: null, white: false, order, straight: false});
@@ -2196,72 +2402,22 @@ async function listSize(acc: unknown): Promise<number | null> {
   }
 }
 
-/**
- * One list of a pen stroke, read whole with `size()` and one `getRange` (fifth review). 'not-there' when the item has no
- * such list; 'failed' when it is no accessor, a call throws, the count is no whole number, or `getRange` gives back
- * another number of values than the count (the library drops values it finds invalid). The library counts an empty list
- * as -1 (REF-0019 line 275), read here as no values. With `asPoints`, each value must be a point with numbers for x and y.
- */
-async function inkList(acc: unknown, asPoints: boolean): Promise<InkList> {
-  if (acc === undefined || acc === null) {
-    return {state: 'not-there'};
-  }
-  const list = acc as {size?: unknown; getRange?: unknown};
-  if (typeof list.size !== 'function' || typeof list.getRange !== 'function') {
-    return {state: 'failed'};
-  }
-  try {
-    const n: unknown = await (list.size as () => Promise<unknown>).call(acc);
-    if (typeof n !== 'number' || !Number.isInteger(n)) {
-      return {state: 'failed'};
-    }
-    if (n <= 0) {
-      return {state: 'read', values: []};
-    }
-    const values: unknown = await (list.getRange as (start: number, count: number) => Promise<unknown>).call(acc, 0, n);
-    if (!Array.isArray(values) || values.length !== n) {
-      return {state: 'failed'};
-    }
-    if (!asPoints) {
-      return {state: 'read', values};
-    }
-    const points = values.map(p => {
-      const q = p as {x?: unknown; y?: unknown} | null;
-      return [q?.x, q?.y];
-    });
-    return points.every(([x, y]) => typeof x === 'number' && Number.isFinite(x) && typeof y === 'number' && Number.isFinite(y)) ? {state: 'read', values: points} : {state: 'failed'};
-  } catch {
-    return {state: 'failed'};
-  }
-}
-
-/** Frees the copies of items the Supernote keeps for the plugin after a read (REF-0019; REF-0004, TRAIL_CACHE_OUT_MEMORY). */
-async function releaseRead(list: unknown[]): Promise<void> {
-  for (const el of list as Array<{recycle?: () => Promise<void>; uuid?: unknown} | null>) {
-    try {
-      if (typeof el?.recycle === 'function') {
-        await el.recycle();
-      } else if (typeof el?.uuid === 'string') {
-        PluginCommAPI.recycleElement(el.uuid);
-      }
-    } catch {
-      // A copy that cannot be freed costs memory only.
-    }
-  }
-}
-
 /** The plugin's own folder without a slash at the end, or null. */
 async function ownFolder(): Promise<string | null> {
   const dir = await bareCall('template: getPluginDirPath', () => PluginManager.getPluginDirPath());
   return typeof dir === 'string' && dir !== '' ? dir.replace(/\/+$/, '') : null;
 }
 
-/** The Kotlin module that reads a part of a file and writes a new one (FileBytesModule.kt), or null without it. */
+/** The Kotlin module that reads a part of a note file, backs it up and adds to its end (FileBytesModule.kt), or null. */
 const FILE_BYTES_MODULE = 'ComicPanelsFileBytes';
 type FileBytes = {
   fileSize(path: string): Promise<number>;
   readRange(path: string, start: number, length: number): Promise<string>;
-  writeNewFile(path: string, base64: string): Promise<unknown>;
+  inode(path: string): Promise<number>;
+  copyNote(from: string, to: string, replace: boolean, info: string): Promise<boolean>;
+  appendToNote(path: string, length: number, end: string, data: string): Promise<boolean>;
+  cutNote(path: string, length: number, end: string, start: string, added: number, size: number): Promise<boolean>;
+  writeBytes(path: string, data: string): Promise<boolean>;
 };
 /** Base64 to bytes: with the engine's own atob where there is one, which is much quicker. */
 function fromBase64(data: string): Uint8Array {
@@ -2318,39 +2474,6 @@ export const templateDevice: TemplateDevice = {
       }
     }
     return out;
-  },
-  // A read of its own, released afterwards: the items the run sends with insertElements come from other reads. Each list is
-  // read, not there or failed (fifth review); a stroke without a layer or a number makes the whole read fail.
-  strokeInk: async (notePath, page) => {
-    const list = await resultOf<DeviceElement[]>('template: getElements ' + page + ', for the points', () => PluginFileAPI.getElements(page, notePath));
-    if (!Array.isArray(list)) {
-      return null;
-    }
-    try {
-      const out: StrokeInk[] = [];
-      for (const el of list) {
-        if (el?.type !== 0) {
-          continue;
-        }
-        if (typeof el.layerNum !== 'number' || typeof el.numInPage !== 'number') {
-          return null;
-        }
-        const stroke = (el.stroke ?? {}) as Record<string, unknown>;
-        const lists = {} as Record<InkListName, InkList>;
-        for (const rule of INK_LISTS) {
-          const onItem = rule.name === 'angles' || rule.name === 'contoursSrc';
-          lists[rule.name] = await inkList(onItem ? (el as Record<string, unknown>)[rule.name] : stroke[rule.name], rule.name === 'points');
-        }
-        out.push({layerNum: el.layerNum, numInPage: el.numInPage, lists});
-      }
-      return out;
-    } finally {
-      await releaseRead(list);
-    }
-  },
-  keyWords: async (notePath, page) => {
-    const list = await resultOf<unknown[]>('template: getKeyWords ' + page, () => PluginFileAPI.getKeyWords(notePath, [page]));
-    return Array.isArray(list) ? list.length : null;
   },
   pageCount: async notePath => {
     const n = await resultOf<number>('template: getNoteTotalPageNum', () => PluginFileAPI.getNoteTotalPageNum(notePath));
@@ -2428,22 +2551,6 @@ export const templateDevice: TemplateDevice = {
         layers.map(l => ({layerId: l.layerId, name: l.name, isCurrentLayer: l.isCurrentLayer === true, isVisible: l.isVisible !== false})),
       ),
     ),
-  lasso: async rect => ((await accepted('template: lassoElements ' + JSON.stringify(rect), () => PluginCommAPI.lassoElements(rect))) ? 'selected' : 'refused'),
-  selectionBox: () => readLassoBox().catch(() => null),
-  endSelection: () => accepted('template: setLassoBoxState ' + LASSO_CLOSED, () => PluginCommAPI.setLassoBoxState(LASSO_CLOSED)),
-  saveSticker: async path => {
-    let res: ApiResponse<unknown> | null = null;
-    try {
-      res = await logged<unknown>('template: saveStickerByLasso ' + path, () => PluginCommAPI.saveStickerByLasso(path));
-    } catch {
-      return false;
-    }
-    // 904: no plugin button in the lasso menu was tapped since the Supernote started (TASK-0151).
-    if ((res as {error?: {code?: number}} | null)?.error?.code === 904) {
-      return TAP_NEEDED;
-    }
-    return worked(res) && (await bareCall('template: exists ' + path, () => FileUtils.exists(path))) === true;
-  },
   fileSize: async path => {
     const mod = fileBytes();
     return mod ? mod.fileSize(path).catch(() => null) : null;
@@ -2452,50 +2559,73 @@ export const templateDevice: TemplateDevice = {
     const mod = fileBytes();
     return mod ? mod.readRange(path, start, length).then(fromBase64, () => null) : null;
   },
-  writeSticker: async (path, bytes) => {
+  fileNumber: async path => {
     const mod = fileBytes();
-    if (!mod || !isInFolder(path, await ownFolder())) {
+    return mod ? mod.inode(path).catch(() => null) : null;
+  },
+  keepBackup: async (notePath, page) => {
+    const mod = fileBytes();
+    const dir = await ownFolder();
+    if (!mod || dir === null) {
       return false;
     }
-    return mod.writeNewFile(path, encodeBase64(bytes)).then(
-      () => true,
-      (e: unknown) => {
-        logLine('template: writeNewFile ' + path + ': ' + messageOf(e));
-        return false;
-      },
-    );
+    try {
+      const size = await mod.fileSize(notePath);
+      const info = JSON.stringify({note: notePath, page: page + 1, date: new Date().toISOString(), size});
+      return (await mod.copyNote(notePath, dir + '/' + BACKUP_FILE, true, info)) === true;
+    } catch (e) {
+      logLine('template: the backup of the note: ' + messageOf(e));
+      return false;
+    }
   },
-  insertSticker: path => accepted('template: insertSticker ' + path, () => PluginCommAPI.insertSticker(path)),
-  moveSelection: rect => accepted('template: resizeLassoRect ' + JSON.stringify(rect), () => PluginCommAPI.resizeLassoRect(rect)),
-  itemsOnLayer: async (notePath, page, layerId) => {
-    const list = await resultOf<DeviceElement[]>('template: getElements ' + page, () => PluginFileAPI.getElements(page, notePath));
-    return Array.isArray(list) ? list.filter(el => el?.layerNum === layerId).length : null;
+  writeFile: async (path, data) => {
+    const mod = fileBytes();
+    return mod ? mod.writeBytes(path, encodeBase64(data)).then(ok => ok === true, () => false) : false;
   },
+  appendToNote: async (path, length, end, data) => {
+    const mod = fileBytes();
+    if (!mod) {
+      return false;
+    }
+    try {
+      return await mod.appendToNote(path, length, encodeBase64(end), encodeBase64(data));
+    } catch (e) {
+      logLine('template: appendToNote: ' + messageOf(e));
+      return null;
+    }
+  },
+  cutNote: async (path, length, end, start, added, size) => {
+    const mod = fileBytes();
+    if (!mod) {
+      return false;
+    }
+    try {
+      return await mod.cutNote(path, length, encodeBase64(end), encodeBase64(start), added, size);
+    } catch (e) {
+      logLine('template: cutNote: ' + messageOf(e));
+      return false;
+    }
+  },
+  keepRunMark: mark => markRun(JSON.stringify({...mark, how: 'update'})),
   deleteOpenPageItems: (page, layerId, nums) =>
     accepted('template: deletePageElements ' + nums.length + ' on layer ' + layerId, () => PluginCommAPI.deletePageElements(nums, page, layerId)),
-  sortLayers: (notePath, page, ids) => accepted('template: sortLayers ' + JSON.stringify(ids), () => PluginFileAPI.sortLayers(notePath, page, ids)),
-  inkAlong: async (png, segments) => {
-    const mod = (NativeModules as Record<string, unknown>)[TEMPLATE_DECODER_MODULE] as {inkAlong?: (a: string, s: number[][]) => Promise<unknown>} | undefined;
-    const read = mod?.inkAlong;
-    if (!read) {
-      logLine('template: inkAlong is not there');
-      return null;
+  paintPicture: async (png, spec, oldPath) => {
+    const mod = (NativeModules as Record<string, unknown>)[TEMPLATE_DECODER_MODULE] as {panelPicture?: (...args: unknown[]) => Promise<unknown>} | undefined;
+    const paint = mod?.panelPicture;
+    if (!paint) {
+      logLine('template: panelPicture is not there');
+      return false;
     }
-    const answer = (await bareCall('template: inkAlong', () => read(png, segments))) as Partial<InkAlong> | undefined;
-    return typeof answer?.ink === 'number' && Array.isArray(answer.along) && answer.along.length === segments.length && answer.along.every(v => typeof v === 'number') ? (answer as InkAlong) : null;
-  },
-  compareLook: async (oldPng, newPng, exempt, leftOut, hidden, edge) => {
-    const mod = (NativeModules as Record<string, unknown>)[TEMPLATE_DECODER_MODULE] as {comparePages?: (a: string, b: string, areas: number[][], left: string) => Promise<unknown>} | undefined;
-    const compare = mod?.comparePages as ((a: string, b: string, areas: number[][], left: string, hidden: number[][], template: string, whites: number[][]) => Promise<unknown>) | undefined;
-    if (!compare) {
-      logLine('template: comparePages is not there');
-      return null;
-    }
-    const answer = (await bareCall('template: comparePages', () => compare(oldPng, newPng, exempt, leftOut ?? '', hidden, edge?.template ?? '', edge?.lines ?? []))) as Partial<LookAnswer> | undefined;
-    const numbers = ['missing', 'extra', 'count', 'left', 'top', 'right', 'bottom', 'ms', 'oldInk', 'newInk', 'allowedMissing', 'allowedExtra'] as const;
-    return answer && numbers.every(name => typeof answer[name] === 'number') ? (answer as LookAnswer) : null;
+    const areas = (rects: Rect[]) => rects.map(r => [r.left, r.top, r.right, r.bottom]);
+    const flat = (poly: Point[]) => poly.flatMap(q => [q.x, q.y]);
+    const old = spec.old;
+    const answer = await bareCall('template: panelPicture', () =>
+      paint(png, spec.width, spec.height, oldPath, areas(old?.keep ?? []), areas(old?.not ?? []), (old?.erase ?? []).map(flat), spec.fills.map(f => [f.grey, ...flat(f.poly)])),
+    );
+    return answer === true;
   },
   insertPage: (notePath, page, template) => accepted('template: insertNotePage ' + page, () => PluginFileAPI.insertNotePage({notePath, page, template})),
+  deleteLayers: (notePath, page, layerIds) => accepted('template: deleteLayers ' + JSON.stringify(layerIds), () => PluginFileAPI.deleteLayers(notePath, page, layerIds)),
   insertLayer: (notePath, page, layer) => accepted('template: insertLayer ' + layer.layerId, () => PluginFileAPI.insertLayer(notePath, page, layer)),
   insertElements: (notePath, page, elements) =>
     accepted('template: insertElements ' + elements.length, () => PluginFileAPI.insertElements(notePath, page, elements as unknown as object[])),
@@ -2508,44 +2638,44 @@ export const templateDevice: TemplateDevice = {
   progress: (label, fraction) => say('draw', label, fraction),
 };
 
-/**
- * How long a template run usually takes at most, in seconds, for holding the tablet awake: about 10 s without the copy of
- * the drawing (REF-0011), and about 10 s more for each layer a sticker brings over (TASK-0114).
- */
+/** How long a template run usually takes at most, in seconds, for holding the tablet awake. */
 const TEMPLATE_SECONDS = 60;
 
 /**
  * Draw as: Template. Makes the open page's template from its panels with the main page's choices (`choices`: Name, Save
  * as template, Page) and the layers ticked under Panel layers (`panelLayers`), following the steps of `runTemplate` in
- * template-run.ts. `background` 'white' leaves the page's old background out of the picture (after Start again, TASK-0063). The tablet is held awake while it runs. Never throws: the report says what happened, and
- * `templateReportLine` (template.ts) gives the sentence for the message line. The old page is removed only after the
- * new page is read back and every layer's count matches.
+ * template-run.ts. `background` 'white' leaves the page's old background out of the picture (after Start again,
+ * TASK-0063). The tablet is held awake while it runs. Never throws: the report says what happened, and
+ * `templateReportLine` (template.ts) gives the sentence for the message line.
  */
 export async function makePageTemplate(
   page: PageInfo,
   choices: TemplateChoices,
   panelLayers: readonly number[],
   background: PictureBackground = 'page',
-  /** For the tests of the removal: `runTemplate` takes `REMOVE_OLD_PAGE_AFTER_UPDATE` when it is not given. */
-  opts: {removeOldPage?: boolean; borders?: BorderLine[]; keyWords?: number | null; written?: DrawPlanReport['written']} = {},
+  opts: {borders?: BorderLine[]; picture?: PictureSpec; keepLines?: boolean; shapes?: TextBlock; panels?: TextBlock} = {},
 ): Promise<TemplateReport> {
   if (!isNoteFile(page.filePath)) {
     return {outcome: 'not-read', name: choices.name, saved: false, page: choices.page, failedStep: 'not a note'};
   }
   // Kept while a page may be added, so the next opening can say that the run never ended.
   const marked = choices.page !== 'none';
-  const mark = JSON.stringify({note: page.filePath, page: page.page});
+  const mark = JSON.stringify({note: page.filePath, page: page.page, how: choices.page});
+  /** True when bytes may still be being added to the note: run.json then keeps its length for the next opening. */
+  let pending = false;
   if (marked) {
     endedMark = null;
     await markRun(mark);
   }
   try {
-    return await whileAwake(holdMs(TEMPLATE_SECONDS), () => runTemplate(templateDevice, {filePath: page.filePath, page: page.page, size: page.size}, choices, panelLayers, background, opts));
+    const report = await whileAwake(holdMs(TEMPLATE_SECONDS), () => runTemplate(templateDevice, {filePath: page.filePath, page: page.page, size: page.size}, choices, panelLayers, background, opts));
+    pending = report.appendPending === true;
+    return report;
   } catch (e) {
     logLine('template: threw: ' + messageOf(e));
     return {outcome: 'failed', name: choices.name, saved: false, page: choices.page, failedStep: messageOf(e)};
   } finally {
-    if (marked) {
+    if (marked && !pending) {
       // Remembered too, since clearing the file may fail: a run that ended never warns while the plugin runs.
       endedMark = mark;
       logLine((await markRun('')) ? 'template: run.json at the end is empty' : 'template: run.json at the end was not emptied');
@@ -2596,48 +2726,167 @@ async function markRun(text: string): Promise<boolean> {
   }
 }
 
+/** A run on this note that never ended: the page as the user counts, and whether it was "Update this page". */
+export type UnfinishedRun = {page: number; how: 'add' | 'update' | null};
+
+/** How long the opening waits for the cut of a broken-off write before it saves the note. After it no cut starts. */
+export const CUT_LIMIT_MS = 10_000;
+
 /**
- * The number, as the user counts, of the page of a run on this note that never ended, or null. Read once: the mark is
- * cleared. Never throws.
+ * Cuts a note back to the length it had before a run added to it, when the write broke off (`brokenOff`, never after the
+ * note app has saved the note). The cut itself refuses when the file is no longer as long as it was looked at. False when
+ * the file could not be looked at or cut, and the length is then kept for the next opening; also when `late` says that
+ * the opening has stopped waiting, so that no cut starts beside its save.
  */
-export async function takeUnfinishedRun(page: PageInfo): Promise<number | null> {
+async function cutBrokenOff(note: string, append: AppendMark, late: () => boolean): Promise<boolean> {
+  const size = await templateDevice.fileSize(note);
+  if (size === null) {
+    return false;
+  }
+  const file = {
+    size,
+    read: async (start: number, end: number) => {
+      const bytes = await templateDevice.readRange(note, start, end - start);
+      if (!bytes) {
+        throw new Error('the note could not be read');
+      }
+      return bytes;
+    },
+  };
+  if (!(await brokenOff(file, append))) {
+    return true;
+  }
+  if (late()) {
+    logLine('template: a write that broke off was found too late to be cut; the note stays as it is');
+    return false;
+  }
+  const cut = await templateDevice.cutNote(note, append.length, fromHex(append.end), fromHex(append.start), append.added, size);
+  logLine('template: a write that broke off: the note of ' + size + ' bytes was ' + (cut ? '' : 'not ') + 'cut back to ' + append.length);
+  return cut;
+}
+
+/** `cutBrokenOff` with CUT_LIMIT_MS; false when it did not end in that time or failed. */
+async function cutInTime(note: string, append: AppendMark): Promise<boolean> {
+  let late = false;
   try {
-    const text = await readMark();
-    if (text !== null && text === endedMark) {
-      await markRun('');
-      return null;
-    }
-    const mark = JSON.parse(text || 'null') as {note?: unknown; page?: unknown} | null;
-    if (mark?.note !== page.filePath || typeof mark.page !== 'number') {
-      return null;
-    }
-    await markRun('');
-    return mark.page + 1;
+    return await inTime(CUT_LIMIT_MS, 'the cut of a write that broke off', cutBrokenOff(note, append, () => late));
   } catch (e) {
-    logLine('template: the mark of an earlier run was not read: ' + messageOf(e));
-    return null;
+    logLine('template: ' + messageOf(e));
+    return false;
+  } finally {
+    late = true;
   }
 }
 
 /**
- * What the main page needs before Draw as Template to say whether "Update this page" is offered: the page's items with the
- * two counts of each pen stroke (`updateBlockers` in template.ts), and the number of its key words. Null when either
- * cannot be read; Draw then checks again (`runTemplate`). Never throws. It makes one call per pen stroke, so the main page
- * starts it only with Draw as Template, after the page is shown.
+ * The run on this note that never ended, or null. A write to a note file that broke off is cut back first, whatever note
+ * it was. `noCutLeft` is called as soon as this call will cut nothing any more: the opening saves the note only then, so
+ * that no save falls between the look at the file and its cut. Read once: the mark is cleared. Never throws.
+ */
+export async function takeUnfinishedRun(page: PageInfo, noCutLeft: () => void = () => {}): Promise<UnfinishedRun | null> {
+  try {
+    const text = await readMark();
+    if (text !== null && text === endedMark) {
+      noCutLeft();
+      await markRun('');
+      return null;
+    }
+    const mark = JSON.parse(text || 'null') as {note?: unknown; page?: unknown; how?: unknown; append?: AppendMark} | null;
+    if (typeof mark?.note !== 'string' || typeof mark.page !== 'number') {
+      return null;
+    }
+    const here = mark.note === page.filePath;
+    if (mark.append) {
+      if (!(await cutInTime(mark.note, mark.append))) {
+        return null;
+      }
+    }
+    noCutLeft();
+    if (mark.append && !here) {
+      await markRun(JSON.stringify({note: mark.note, page: mark.page, how: mark.how}));
+    }
+    if (!here) {
+      return null;
+    }
+    await markRun('');
+    return {page: mark.page + 1, how: mark.how === 'add' || mark.how === 'update' ? mark.how : null};
+  } catch (e) {
+    logLine('template: the mark of an earlier run was not read: ' + messageOf(e));
+    return null;
+  } finally {
+    noCutLeft();
+  }
+}
+
+/**
+ * The text block with this keyword in the picture that is the open page's background, read from the note file in a few
+ * small parts, or null when there is none or anything cannot be read (TASK-0211). Never throws.
+ */
+export async function readBackgroundText(page: PageInfo, keywords: readonly string[]): Promise<(string | null)[]> {
+  try {
+    const size = await templateDevice.fileSize(page.filePath);
+    if (size === null) {
+      return keywords.map(() => null);
+    }
+    const file: ByteReader = {
+      size,
+      read: async (start, end) => {
+        const bytes = await templateDevice.readRange(page.filePath, start, end - start);
+        if (!bytes) {
+          throw new Error('the note could not be read');
+        }
+        return bytes;
+      },
+    };
+    return await backgroundTexts(file, page.page, keywords);
+  } catch (e) {
+    logLine('template: the picture of the page was not read for its texts: ' + messageOf(e));
+    return keywords.map(() => null);
+  }
+}
+
+/**
+ * Whether "Update this page" can be done on this note: the version of its file and the page's blocks
+ * (`noteRefusal`, note-background.ts). Null when it can, else why not for the device log. It reads a few small parts of
+ * the file, never the whole note. Never throws.
+ */
+export async function readNoteRefusal(page: PageInfo): Promise<string | null> {
+  const size = await templateDevice.fileSize(page.filePath);
+  if (size === null) {
+    return 'the note file cannot be read';
+  }
+  const file: ByteReader = {
+    size,
+    read: async (start, end) => {
+      const bytes = await templateDevice.readRange(page.filePath, start, end - start);
+      if (!bytes) {
+        throw new Error('the note could not be read');
+      }
+      return bytes;
+    },
+  };
+  const version = await noteVersion(file);
+  if (version !== NOTE_VERSION) {
+    logLine('template: the note file is of the version ' + version + ', not ' + NOTE_VERSION);
+  }
+  return noteRefusal(file, page.page);
+}
+
+/**
+ * What the main page needs before Draw as Template: the page's items and why "Update this page" cannot change this note
+ * file (null when it can). Null when the items cannot be read; Draw then checks again
+ * (`runTemplate`). Never throws.
  */
 export async function readTemplateFacts(
   page: PageInfo,
-  withName: boolean = false,
-): Promise<{items: TemplateElement[]; keyWords: number; templateName?: string | null} | null> {
+): Promise<{items: TemplateElement[]; noteRefusal: string | null} | null> {
   if (!isNoteFile(page.filePath)) {
     return null;
   }
   try {
-    const items = await timed('template: read page for Update this page', () => templateDevice.elements(page.filePath, page.page, true));
-    const keyWords = await templateDevice.keyWords(page.filePath, page.page);
-    // The template's name is asked only when it is needed: whether a hidden template is plain white.
-    const named = withName ? {templateName: await templateDevice.pageTemplateName(page.filePath, page.page)} : {};
-    return items && keyWords !== null ? {items, keyWords, ...named} : null;
+    const items = await timed('template: read page for Update this page', () => templateDevice.elements(page.filePath, page.page, false));
+    const refusal = await timed('template: look at the note file', () => readNoteRefusal(page));
+    return items ? {items, noteRefusal: refusal} : null;
   } catch (e) {
     logLine('template: read page failed: ' + messageOf(e));
     return null;
@@ -2788,7 +3037,7 @@ export const rebuildDevice: RebuildDevice = {
   },
   closeLasso: () => closeLasso(),
   openLayer: (open, layers, layerId) => openLayer(open, layers, layerId),
-  writeSticker: strokes => writeSticker(strokes),
+  writeSticker: strokes => writeSticker(strokes, 0),
   insertSticker: path => accepted('rebuild step: insertSticker', () => PluginCommAPI.insertSticker(path)),
   lassoBox: () => readLassoBox().catch(() => null),
   lassoItems: async () => {
@@ -2868,6 +3117,10 @@ export type SavedTemplateRequest = {
   pageLines: PageLines | null;
   margin: Margins;
   edgeLayers: number[];
+  /** The planned clears as the plan on outlines gives them, read in place of those of the changes (`CountedClear`). */
+  clears?: CountedClear[];
+  /** With a plan on the page: every line its panels want, and the lines of earlier Draws they take the place of. */
+  anew?: Replacement;
   /** True to make the picture in the plugin's own folder only, to show it before it is saved. */
   preview: boolean;
 };
@@ -2885,24 +3138,25 @@ export async function makeSavedTemplate(page: PageInfo, o: SavedTemplateRequest)
   }
   try {
     return await whileAwake(holdMs(TEMPLATE_SECONDS), async () => {
-      const clears = plannedClears(o.changes);
+      const clears = o.clears ?? plannedClears(o.changes);
       let nums: number[] = [];
       // A Clear takes away the user's own items, which are in the picture only on a ticked layer.
       if (clears.length > 0 && o.ticks.layers.length > 0) {
         const read = await readPageItems(page, 'Checking the page');
-        const regions = o.walls ? clearPanels(o.walls, page.size, o.margin, o.changes, o.pageLines).map(p => p?.region ?? null) : clears.map(() => null);
+        const regions = o.clears?.map(c => c.region) ?? (o.walls ? clearPanels(o.walls, page.size, o.margin, o.changes, o.pageLines).map(p => p?.region ?? null) : clears.map(() => null));
         const recount = recountClears(read.items, clears, regions, o.edgeLayers);
         if (!recount.same) {
           return stopped('refused', 'a planned Clear counts other items now', CLEARS_CHANGED_MESSAGE);
         }
         nums = recount.all;
       }
-      const lines = o.ticks.panels ? plannedLines(o.changes) : [];
+      const lines = !o.ticks.panels ? [] : o.anew ? o.anew.lines.map((l, i) => ({...l, part: 'b' + (i + 1)})) : plannedLines(o.changes);
       const parts = lines.map(l => ({part: l.part, points: [l.a, l.b], penColor: l.penColor, penWidth: l.units}));
       const add = lines.length > 0 ? await makeElements(parts, 0, MAIN_LAYER_ID, {penColor: BORDER_PEN_COLOR, penWidth: PEN_WIDTH_MIN}, newDrawingId()) : [];
-      const leftOut = {lines: removedPageLines(o.changes), nums: new Set(nums), whiteGaps: o.changes.length > 0};
+      const leftOut = {lines: o.anew ? o.anew.old : removedPageLines(o.changes), nums: new Set(nums), whiteGaps: !!o.anew || o.changes.length > 0};
       const pick = {goes: (el: DeviceElement) => goesInSave(el, o.ticks, leftOut), add: add as DeviceElement[], preview: o.preview};
-      const report = await runTemplate(templateDevice, {filePath: page.filePath, page: page.page, size: page.size}, choices, [], saveBackground(o.ticks), {pick});
+      const held = heldBy(Dimensions.get('window'), page.size);
+      const report = await runTemplate(templateDevice, {filePath: page.filePath, page: page.page, size: page.size}, choices, [], saveBackground(o.ticks), {pick, held});
       // The run found no file of this name right before it copied, so what is there now is its own unfinished copy.
       return report.leftInMyStyle && (await deleteHalfSaved(templateFilesDevice, report.name)) ? {...report, leftInMyStyle: false} : report;
     });
@@ -2951,6 +3205,7 @@ export const templateFilesDevice: TemplateFilesDevice = {
   saveNote: () => templateDevice.saveNote(),
   pageCount: notePath => templateDevice.pageCount(notePath),
   insertPage: (notePath, page, template) => templateDevice.insertPage(notePath, page, template),
+  pageSize: (notePath, page) => templateDevice.pageSize(notePath, page),
   reload: () => templateDevice.reload(),
   wait: ms => templateDevice.wait(ms),
   log: text => logLine('templates: ' + text),

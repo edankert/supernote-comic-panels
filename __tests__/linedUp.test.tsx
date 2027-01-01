@@ -5,10 +5,11 @@
 import React from 'react';
 import TestRenderer, {act} from 'react-test-renderer';
 import {GapsRow} from '../src/GapsRow';
-import {OpenRow, SETTING_DROP_WIDTH, marginsValue} from '../src/MainLayout';
+import {OpenRow, NUMBER_WIDTH, marginsValue} from '../src/MainLayout';
 import {TemplatesPages, type TemplatesDevice} from '../src/TemplatesPages';
 import {Tools} from '../src/Tools';
 import {TEMPLATES_ROW_DESCRIPTION} from '../src/plan';
+import {isPlainField} from '../testing/fields';
 
 const flat = (style: any): any => (Array.isArray(style) ? Object.assign({}, ...style.map(flat)) : style || {});
 function render(node: React.ReactElement) {
@@ -24,22 +25,23 @@ const buttons = (root: TestRenderer.ReactTestInstance) =>
     .findAll(n => (n.type as unknown) === 'View' && / [−+]$/.test(n.props.accessibilityLabel ?? ''))
     .map(n => ({...flat(n.props.style), opacity: undefined}));
 
-it('the − and + of the gaps and of the numbers under them have one shape, in a place as wide as the drop-down', () => {
+it('the − and + of the gaps and of the numbers under them have one shape, in a place of one width', () => {
   const gaps = render(<GapsRow gaps={{sideBySide: 48, stacked: 48}} onGap={() => {}} />);
-  const tools = render(<Tools on grid={{across: 2, down: 2}} onNumbers={() => {}} outer={false} held={null} slants onStep={() => {}} />);
-  const idle = render(<Tools on grid={null} onNumbers={() => {}} outer={false} held={null} slants onStep={() => {}} />);
+  const tools = render(<Tools on grid={{across: 2, down: 2}} onNumbers={() => {}} outer={false} held={null} point="middle" slants onStep={() => {}} />);
+  const idle = render(<Tools on grid={null} onNumbers={() => {}} outer={false} held={null} point="middle" slants onStep={() => {}} />);
   const shapes = [...buttons(gaps), ...buttons(tools), ...buttons(idle)];
-  expect(shapes).toHaveLength(4 + 4 + 10);
+  expect(shapes).toHaveLength(4 + 4 + 4);
   expect(new Set(shapes.map(s => JSON.stringify(s))).size).toBe(1);
   for (const root of [tools, idle]) {
     const controls = root.findAll(n => (n.type as unknown) === 'View' && n.props.testID === 'number-controls');
     expect(controls.length).toBeGreaterThan(0);
-    expect(controls.every(c => flat(c.props.style).width === SETTING_DROP_WIDTH)).toBe(true);
+    expect(controls.every(c => flat(c.props.style).width === NUMBER_WIDTH)).toBe(true);
   }
   // The numbers have one size and weight.
   const value = (root: TestRenderer.ReactTestInstance, type: string) =>
     root.findAll(n => (n.type as unknown) === type && flat(n.props.style).textAlign === 'center').map(n => [flat(n.props.style).fontSize, flat(n.props.style).fontWeight]);
-  expect(value(tools, 'Text')[0]).toEqual(value(gaps, 'TextInput')[0]);
+  const gapNumber = gaps.findAll(isPlainField)[0];
+  expect(value(tools, 'Text')[0]).toEqual([flat(gapNumber.props.style).fontSize, flat(gapNumber.props.style).fontWeight]);
 });
 
 it('four different margins stay on one line, with room for the longest', () => {

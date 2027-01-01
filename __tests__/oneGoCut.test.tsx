@@ -1,6 +1,7 @@
 /**
  * A cut made in one go across several panels is held and changed per selected panel, like cuts made one by one (TASK-0158).
  */
+import '../testing/plainGrids';
 import {plannedLines, removedPageLines} from '../src/edits';
 import type {Point} from '../src/geometry';
 import {sameMargins} from '../src/layouts';

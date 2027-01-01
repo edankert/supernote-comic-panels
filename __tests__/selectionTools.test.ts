@@ -1,3 +1,4 @@
+import '../testing/plainGrids';
 import {planStyle, plannedLines, removedPageLines, resolveSelection, type LineChange, type PageLine, type PlannedChange} from '../src/edits';
 import type {Point, Rect} from '../src/geometry';
 import {sameGaps, sameMargins} from '../src/layouts';
@@ -221,10 +222,10 @@ describe('Layout and what is offered (TASK-0061)', () => {
   });
 
   it('another layout replaces the first one while nothing was added after it', () => {
-    const at = presses(emptyPlan(blankPage()), [M], {kind: 'layout', layout: 'rows2'}, {kind: 'layout', layout: 'wideTop'});
+    const at = presses(emptyPlan(blankPage()), [M], {kind: 'layout', layout: 'rows2'}, {kind: 'layout', layout: 'up:AA/BC'});
     expect(at.plan.steps).toHaveLength(1);
-    expect(at.plan.steps[0].request).toMatchObject({kind: 'layout', layout: 'wideTop'});
-    expect(waysShown(at.plan, at.selection)).toEqual({across: 1, down: 1, layout: 'wideTop'});
+    expect(at.plan.steps[0].request).toMatchObject({kind: 'layout', layout: 'up:AA/BC'});
+    expect(waysShown(at.plan, at.selection)).toEqual({across: 1, down: 1, layout: 'up:AA/BC'});
     expect(waysOffered(at.plan, at.selection)).toEqual({grid: true, layout: true});
     // One piece selected, or a line added: its lines are ordinary lines now, and Layout is no longer offered.
     expect(layoutInPlace(at.plan, at.selection.slice(0, 1))).toBe(false);

@@ -3,6 +3,7 @@
  * split whose gap is narrower than the Border width plus 4 px is refused. Across the narrowest gap the walls join the two
  * panels' lines into one border; each panel must still find its own line.
  */
+import '../testing/plainGrids';
 import {gridPanels, sameGaps, sameMargins, type Gaps} from '../src/layouts';
 import {findPanel} from '../src/panels';
 import {applyPageStrokes, emptyGrid, type CellGrid, type PageStroke} from '../src/pixels';
@@ -114,7 +115,7 @@ describe('two gaps: side by side and one above the other', () => {
     expect(gapsUsed({kind: 'grid', across: 1, down: 2})).toEqual(['stacked']);
     expect(gapsUsed({kind: 'grid', across: 2, down: 2})).toEqual(['sideBySide', 'stacked']);
     expect(gapsUsed({kind: 'layout', layout: 'rows3'})).toEqual(['stacked']);
-    expect(gapsUsed({kind: 'layout', layout: 'tallLeft'})).toEqual(['sideBySide', 'stacked']);
+    expect(gapsUsed({kind: 'layout', layout: 'up:AB/AC'})).toEqual(['sideBySide', 'stacked']);
     expect(gapsUsed({kind: 'tap', cuts: [{direction: 'stacked', from: 0.5, to: 0.5}]})).toEqual(['stacked']);
     expect(gapsUsed({kind: 'tap', cuts: []})).toEqual([]);
   });

@@ -93,6 +93,10 @@ jest.mock('sn-plugin-lib', () => ({
     },
   },
   PluginFileAPI: {
+    deleteLayers: async (path: string, page: number, layerIds: number[]) => {
+      mockSn.calls.push('deleteLayers ' + JSON.stringify([path, page, layerIds]));
+      return mockAnswer(!layerIds.includes(3));
+    },
     modifyLayers: async (path: string, page: number, layers: {layerId: number; name: string; isCurrentLayer: boolean; isVisible: boolean}[]) => {
       mockSn.calls.push('modifyLayers ' + page);
       for (const note of [mockNote(path), mockSn.shown]) {
@@ -220,9 +224,13 @@ jest.mock('sn-plugin-lib', () => ({
 
 import {NativeModules} from 'react-native';
 import calls from './templateCalls.json';
-import {askUnfinished, makePageTemplate, takeUnfinishedRun, templateDevice} from '../src/supernote';
-import type {PageChoice, PictureBackground} from '../src/template';
-import type {StrokeInk} from '../src/template-run';
+import {CUT_LIMIT_MS, askUnfinished, makePageTemplate, takeUnfinishedRun, templateDevice} from '../src/supernote';
+import * as templateRun from '../src/template-run';
+import {appendMark, backgroundBytes} from '../src/note-background';
+import {decodeBase64} from '../src/note-file';
+import {encodeBase64} from '../src/sticker-file';
+import {backgroundNote, pngOf} from '../testing/backgroundNote';
+import {goesInPicture, type PageChoice, type PictureBackground, type TemplateChoices} from '../src/template';
 
 /** A page whose size is not known, so the picture is made from a copy of the note; with its size, see TASK-0112 below. */
 const PAGE = {filePath: '/Note/a.note', page: 0, size: undefined as unknown as {width: number; height: number}};
@@ -248,9 +256,21 @@ function setUp(): void {
   mockSn.shown = JSON.parse(JSON.stringify([page]));
 }
 
+/** What a Draw of these tests paints; the stand-in does not look into it. */
+const SPEC = {width: 1920, height: 2560, old: null, fills: [], panels: 0, borders: 0};
+
+/** The run as the plugin starts it: Page "No change" is a saved template, which picks its items; anything else is a Draw. */
+function make(at: typeof PAGE, choices: TemplateChoices, ticks: number[], background?: PictureBackground) {
+  if (choices.page !== 'none') {
+    return makePageTemplate(at, choices, ticks, background, {picture: SPEC});
+  }
+  const pick = {goes: (el: templateRun.DeviceElement) => goesInPicture(el, ticks), add: []};
+  return templateRun.runTemplate(templateDevice, at, choices, ticks, background, {pick});
+}
+
 /** Runs makePageTemplate with the reload waits and the awake timer run by fake timers. */
 async function draw(page: PageChoice, save: boolean, background?: PictureBackground) {
-  const done = makePageTemplate(PAGE, {drawAs: 'template', name: 'a p1', save, page}, [1, -1], background, {removeOldPage: true});
+  const done = make(PAGE, {drawAs: 'template', name: 'a p1', save, page}, [1, -1], background);
   let settled = false;
   done.then(() => (settled = true));
   for (let i = 0; i < 200 && !settled; i++) {
@@ -259,15 +279,14 @@ async function draw(page: PageChoice, save: boolean, background?: PictureBackgro
   return done;
 }
 
-/** The plugin's Android modules: the comparison of two page pictures, and the small files. */
-const look = {answer: {missing: 0, extra: 0, count: 0, left: 0, top: 0, right: 0, bottom: 0, ms: 9, oldInk: 10, newInk: 10, allowedMissing: 0, allowedExtra: 0} as unknown, asked: [] as unknown[][]};
+/** The plugin's Android modules: the look for ink along lines, and the small files. */
 const marks = {text: '', written: [] as string[]};
 Object.assign(NativeModules, {
   ComicPanelsTemplateDecoder: {
-    inkAlong: async (_png: string, segments: number[][]) => ({ink: 10, along: segments.map(() => 1)}),
-    comparePages: async (...args: unknown[]) => {
-      look.asked.push(args);
-      return look.answer;
+    panelPicture: async (path: string) => {
+      mockSn.calls.push('panelPicture');
+      mockSn.files.set(path, {md5: 'ABC0'});
+      return true;
     },
   },
   ComicPanelsSettings: {
@@ -282,7 +301,6 @@ Object.assign(NativeModules, {
 });
 
 beforeEach(() => {
-  Object.assign(look, {answer: {missing: 0, extra: 0, count: 0, left: 0, top: 0, right: 0, bottom: 0, ms: 9, oldInk: 10, newInk: 10, allowedMissing: 0, allowedExtra: 0}, asked: []});
   Object.assign(marks, {text: '', written: []});
   mockSn.listed = undefined;
   mockSn.open = 0;
@@ -320,203 +338,10 @@ describe('TASK-0047 makePageTemplate on the stand-in Supernote', () => {
   it('Add an empty page: insertNotePage after the open page with the full path of the picture, reloadFile, jumpToPage', async () => {
     const report = await draw('add', false);
     expect(report).toMatchObject({outcome: 'done', saved: false, pageNumber: 2});
-    expect(mockSn.calls).toEqual([...PICTURE_STEPS, 'insertNotePage 1 /data/plugin/template.png', 'reloadFile', 'getElements 0', 'getElements 1', 'jumpToPage 1']);
+    // TASK-0197: a Draw paints the plan, so the note is neither copied nor read into another note.
+    expect(mockSn.calls).toEqual(['saveCurrentNote', 'getLayers 0', 'getElements 0', 'panelPicture', 'insertNotePage 1 /data/plugin/template.png', 'reloadFile', 'getElements 0', 'getElements 1', 'jumpToPage 1']);
   });
 
-  it('Update this page: layers and items onto the new page, reload, read back, and only then removeNotePage on the old page', async () => {
-    const report = await draw('update', false);
-    expect(report).toMatchObject({outcome: 'done', pageNumber: 1, emptyLayers: []});
-    expect(mockSn.calls).toEqual([
-      // TASK-0096, "Ids are made per read": the open page read a second time, only to log how many ids repeat.
-      ...PICTURE_STEPS.slice(0, 3),
-      'getElements 0',
-      // TASK-0096, fourth review: the points of every pen stroke of the open page, read once at the start.
-      'getElements 0',
-      ...PICTURE_STEPS.slice(3),
-      // TASK-0114: a sticker of each layer of the open page, then its layers as they were.
-      'getLayers 0',
-      'getLayers 0',
-      'saveCurrentNote',
-      'modifyLayers 0',
-      'getLayers 0',
-      'lassoElements',
-      'saveStickerByLasso',
-      'getLayers 0',
-      'saveCurrentNote',
-      'modifyLayers 0',
-      'getLayers 0',
-      'lassoElements',
-      'saveStickerByLasso',
-      'getLayers 0',
-      'saveCurrentNote',
-      'modifyLayers 0',
-      'getLayers 0',
-      // Second review: the old page is pictured here, with every layer shown.
-      'generateNotePng type 1 times 1',
-      'getLayers 0',
-      'insertNotePage 1 /data/plugin/template.png',
-      'reloadFile',
-      'getElements 0',
-      // Review finding 4: the open page read again with the counts of each pen stroke.
-      'getElements 0',
-      // TASK-0096: the open page and the new page read before anything is written on the new page.
-      'getElements 0',
-      'getElements 1',
-      'insertLayer 1',
-      // Review of 2026-12-28: each new layer is read before the next is made, and then their order.
-      'getLayers 1',
-      'insertLayer 2',
-      'getLayers 1',
-      'getLayers 1',
-      // TASK-0114: each layer gets its sticker; the layer is opened first, after a save.
-      'jumpToPage 1',
-      'getLayers 1',
-      'saveCurrentNote',
-      'modifyLayers 1',
-      'getLayers 1',
-      'insertSticker',
-      'getLayers 1',
-      'saveCurrentNote',
-      'modifyLayers 1',
-      'getLayers 1',
-      'insertSticker',
-      'saveCurrentNote',
-      // The panel lines, which are in the background now, are taken off again.
-      'getElements 1',
-      'getLayers 1',
-      'saveCurrentNote',
-      'modifyLayers 1',
-      'getLayers 1',
-      'deletePageElements 1,2',
-      'saveCurrentNote',
-      // Second review: the new page is pictured while every layer of it is still shown.
-      'generateNotePng type 1 times 1',
-      'saveCurrentNote',
-      'getLayers 1',
-      'saveCurrentNote',
-      'modifyLayers 1',
-      'getLayers 1',
-      'reloadFile',
-      'getLayers 1',
-      'getElements 1',
-      'saveCurrentNote',
-      // TASK-0096: read again right before the old page is removed.
-      'getElements 0',
-      'getElements 1',
-      // Fourth review: the points of every pen stroke of the old page and of the new page.
-      'getElements 0',
-      'getElements 1',
-      // The two pictures are compared by the Android module, then the save and the whole proof once more.
-      'saveCurrentNote',
-      'getElements 0',
-      'getElements 1',
-      'removeNotePage 0',
-      'reloadFile',
-      // Review findings 1 and 7: the page at the old page's place is read again, and holds the copies.
-      'getElements 0',
-      'jumpToPage 0',
-      'deleteFile /data/plugin/update-layer-1.sticker',
-      'deleteFile /data/plugin/update-layer-2.sticker',
-      'deleteFile /data/plugin/template-look-old.png',
-      'deleteFile /data/plugin/template-look-new.png',
-    ]);
-    const pages = mockNote('/Note/a.note');
-    expect(pages.length).toBe(1);
-    expect(pages[0].template).toBe('ABC2');
-    expect(pages[0].elements.map(el => el.layerNum).sort()).toEqual([1, 2]);
-  });
-
-  it('refuses to delete a file outside the plugin folder', async () => {
-    expect(await templateDevice.deleteFile('/storage/emulated/0/MyStyle/Comic Panels/a p1.png')).toBe(false);
-    expect(await templateDevice.deleteFile('/storage/emulated/0/Note/a.note')).toBe(false);
-    expect(mockSn.calls.filter(c => c.startsWith('deleteFile'))).toEqual([]);
-  });
-
-  it('tells a failed template read from a page with no template MD5 (review finding 6)', async () => {
-    const lib = jest.requireMock('sn-plugin-lib') as {PluginFileAPI: Record<string, (...args: unknown[]) => unknown>};
-    expect(await templateDevice.pageTemplateMd5('/Note/a.note', 0)).toBe('old');
-    jest.spyOn(lib.PluginFileAPI, 'getNotePageTemplate').mockImplementation(async () => ({success: true, result: {name: 'style_white', md5: ''}}));
-    expect(await templateDevice.pageTemplateMd5('/Note/a.note', 0)).toBe('');
-    jest.spyOn(lib.PluginFileAPI, 'getNotePageTemplate').mockImplementation(async () => ({success: false, error: {message: 'no'}}));
-    expect(await templateDevice.pageTemplateMd5('/Note/a.note', 0)).toBeNull();
-    jest.spyOn(lib.PluginFileAPI, 'getNotePageTemplate').mockImplementation(async () => {
-      throw new Error('broken');
-    });
-    expect(await templateDevice.pageTemplateMd5('/Note/a.note', 0)).toBeNull();
-  });
-
-  it('reads the two counts of a pen stroke from its accessors', async () => {
-    const els = await templateDevice.elements('/Note/a.note', 0, true);
-    expect(els?.filter(el => el.type === 0).map(el => [el.pointCount, el.contourCount])).toEqual([
-      [20, 6],
-      [20, 6],
-    ]);
-    const plain = await templateDevice.elements('/Note/a.note', 0, false);
-    expect(plain?.some(el => 'pointCount' in el)).toBe(false);
-  });
-
-  it('reads every list of each pen stroke the library declares, and releases every item it read (TASK-0096, fourth and fifth review)', async () => {
-    mockSn.recycled = 0;
-    const ink = await templateDevice.strokeInk('/Note/a.note', 0);
-    const sizes = (i: StrokeInk) => Object.entries(i.lists).map(([name, l]) => name + ' ' + (l.state === 'read' ? l.values.length : l.state));
-    expect(ink?.map(i => [i.layerNum, i.numInPage, ...sizes(i)])).toEqual([
-      [2, 1, 'points 20', 'pressures 20', 'flagDraw 20', 'angles 20', 'markPenDirection 2', 'eraseLineTrailNums 0', 'contoursSrc 6'],
-      [1, 3, 'points 20', 'pressures 20', 'flagDraw 20', 'angles 20', 'markPenDirection 2', 'eraseLineTrailNums 0', 'contoursSrc 6'],
-    ]);
-    expect((ink?.[0].lists.points as {values: unknown[]}).values.slice(0, 2)).toEqual([
-      [201, 0],
-      [202, 2],
-    ]);
-    // Every item of the read is released, the lines too.
-    expect(mockSn.recycled).toBe(4);
-  });
-
-  /** Reads the page with the second pen stroke changed by `change`, and gives back the state of each of its lists. */
-  async function statesWith(change: (stroke: Record<string, unknown>, el: Record<string, unknown>) => void): Promise<Record<string, string> | null> {
-    const lib = jest.requireMock('sn-plugin-lib') as {PluginFileAPI: {getElements: (page: number, path: string) => Promise<{result: Record<string, unknown>[]}>}};
-    const real = lib.PluginFileAPI.getElements;
-    const spy = jest.spyOn(lib.PluginFileAPI, 'getElements').mockImplementation(async (page, path) => {
-      const answer = await real(page, path);
-      const el = {...answer.result[3]};
-      el.stroke = {...(el.stroke as Record<string, unknown>)};
-      change(el.stroke as Record<string, unknown>, el);
-      answer.result[3] = el;
-      return answer;
-    });
-    const ink = await templateDevice.strokeInk('/Note/a.note', 0);
-    spy.mockRestore();
-    return ink ? Object.fromEntries(Object.entries(ink[1].lists).map(([name, l]) => [name, l.state])) : null;
-  }
-
-  it.each([
-    ['getRange throws', (s: Record<string, unknown>) => (s.pressures = {size: async () => 20, getRange: async () => Promise.reject(new Error('cache'))}), 'pressures', 'failed'],
-    ['getRange gives fewer values than the count', (s: Record<string, unknown>) => (s.flagDraw = {size: async () => 20, getRange: async () => [true]}), 'flagDraw', 'failed'],
-    ['size answers no number', (s: Record<string, unknown>) => (s.markPenDirection = {size: async () => undefined, getRange: async () => []}), 'markPenDirection', 'failed'],
-    ['size throws', (s: Record<string, unknown>) => (s.points = {size: async () => Promise.reject(new Error('x')), getRange: async () => []}), 'points', 'failed'],
-    ['the list is no accessor', (s: Record<string, unknown>) => (s.pressures = [1, 2, 3]), 'pressures', 'failed'],
-    ['a point has no number for x', (s: Record<string, unknown>) => (s.points = {size: async () => 1, getRange: async () => [{x: 'a', y: 1}]}), 'points', 'failed'],
-    ['the stroke has no such list', (s: Record<string, unknown>) => delete s.eraseLineTrailNums, 'eraseLineTrailNums', 'not-there'],
-    ['the item has no outline', (_s: Record<string, unknown>, el: Record<string, unknown>) => delete el.contoursSrc, 'contoursSrc', 'not-there'],
-    ['the list is empty (-1)', (s: Record<string, unknown>) => (s.pressures = {size: async () => -1, getRange: async () => []}), 'pressures', 'read'],
-  ] as const)('fifth review: tells a list read, not there and failed apart: %s', async (_what, change, name, state) => {
-    const states = await statesWith(change);
-    expect(states?.[name]).toBe(state);
-    // The other lists of that stroke are still read.
-    expect(Object.entries(states ?? {}).filter(([n]) => n !== name).every(([, s]) => s === 'read')).toBe(true);
-  });
-
-  it('gives no ink when a pen stroke has no layer or number, and still releases what it read', async () => {
-    mockSn.recycled = 0;
-    const lib = jest.requireMock('sn-plugin-lib') as {PluginFileAPI: {getElements: (page: number, path: string) => Promise<{result: Record<string, unknown>[]}>}};
-    const read = lib.PluginFileAPI.getElements;
-    jest.spyOn(lib.PluginFileAPI, 'getElements').mockImplementation(async (page, path) => {
-      const answer = await read(page, path);
-      answer.result[1] = {...answer.result[1], numInPage: undefined};
-      return answer;
-    });
-    expect(await templateDevice.strokeInk('/Note/a.note', 0)).toBeNull();
-    expect(mockSn.recycled).toBe(4);
-  });
 });
 
 /** Every call into the stand-in sn-plugin-lib with its arguments, in order. */
@@ -541,63 +366,10 @@ describe('without a Start again the library gets the calls it got before TASK-00
     ['none', true],
     ['add', false],
     ['add', true],
-    ['update', false],
-    ['update', true],
   ] as [PageChoice, boolean][])('Page %s, Save as template %s', async (page, save) => {
     const seen = recordLibrary();
     expect((await draw(page, save)).outcome).toBe('done');
     expect(seen).toEqual((calls.library as Record<string, string[]>)[page + (save ? ', saved' : ', not saved')]);
-  });
-});
-
-/** `list` with `more` put in front of the first `next` that follows the first `after`, or with `last` the last one. */
-function insertAfterLast(list: string[], after: string, next: string, more: string[], last = false): string[] {
-  const from = last ? list.lastIndexOf(after) : list.indexOf(after);
-  const at = list.findIndex((s, i) => i > from && s.startsWith(next));
-  return [...list.slice(0, at), ...more, ...list.slice(at)];
-}
-const BEHIND = '/data/plugin/template-look-background.png';
-const oldLook = [`FileUtils.exists ["${BEHIND}"]`, `PluginFileAPI.generateNoteTemplatePng ["/Note/a.note",0,"${BEHIND}"]`, `FileUtils.exists ["${BEHIND}"]`];
-const oldLookGone = [`FileUtils.exists ["${BEHIND}"]`, 'PluginManager.getPluginDirPath []', `FileUtils.deleteFile ["${BEHIND}"]`, `FileUtils.exists ["${BEHIND}"]`];
-
-describe('TASK-0063 after a Start again', () => {
-  it('the library adds the white page, the layer and the lines to the copy, and makes the picture of that page', async () => {
-    const seen = recordLibrary();
-    expect((await draw('update', true, 'white')).outcome).toBe('done');
-    const copy = '/data/plugin/template-copy.note';
-    const before = (calls.library as Record<string, string[]>)['update, saved'];
-    const at = before.findIndex(s => s.startsWith('PluginFileAPI.generateNotePng'));
-    const line = (part: string, num: number) => ({type: 700, layerNum: 1, userData: 'cp1|abc123|' + part, uuid: 'u-' + part, numInPage: num, pageNum: 1});
-    // Review finding 3: the white page is shown to be right after the open page in the copy before anything is put on
-    // it, after the lines are on it, and after the picture is made.
-    const proof = [
-      `PluginFileAPI.getNoteTotalPageNum ["${copy}"]`,
-      `PluginFileAPI.getElements [0,"${copy}"]`,
-      `PluginFileAPI.getNotePageTemplate ["${copy}",0]`,
-      `PluginFileAPI.getNotePageTemplate ["${copy}",1]`,
-      `PluginFileAPI.getElements [1,"${copy}"]`,
-    ];
-    expect(seen).toEqual([
-      ...before.slice(0, at),
-      `PluginFileAPI.getNoteTotalPageNum ["${copy}"]`,
-      `PluginFileAPI.getNotePageTemplate ["${copy}",0]`,
-      `PluginFileAPI.insertNotePage [{"notePath":"${copy}","page":1,"template":"style_white"}]`,
-      ...proof,
-      `PluginFileAPI.insertLayer ["${copy}",1,{"layerId":1,"name":"Panels","isCurrentLayer":false,"isVisible":true}]`,
-      'PluginFileAPI.insertElements ' + JSON.stringify([copy, 1, [line('b1', 0), line('b2', 1)]]),
-      ...proof,
-      before[at].replace('"page":0', '"page":1'),
-      before[at + 1],
-      ...proof,
-      // The old background is left out after Start again, so its picture goes to the comparison, and goes at the end.
-      ...insertAfterLast(
-        insertAfterLast(before.slice(at + 2), 'FileUtils.exists ["/data/plugin/template-look-new.png"]', 'FileUtils.getFileMD5', oldLook),
-        'FileUtils.exists ["/data/plugin/template-look-new.png"]',
-        'PluginManager.getPluginDirPath []',
-        oldLookGone,
-        true,
-      ),
-    ]);
   });
 });
 
@@ -624,9 +396,9 @@ describe('TASK-0090 the folder MyStyle/Comic Panels as the tablet lists it', () 
   });
 });
 
-describe('TASK-0112 makePageTemplate on a page whose size is known', () => {
+describe('TASK-0112 a saved template on a page whose size is known', () => {
   it('makes the picture from a small note: the background alone, a note of one page, the lines, its picture; the note file is not copied', async () => {
-    const done = makePageTemplate({...PAGE, size: {width: 1920, height: 2560}}, {drawAs: 'template', name: 'a p1', save: false, page: 'none'}, [1, -1]);
+    const done = make({...PAGE, size: {width: 1920, height: 2560}}, {drawAs: 'template', name: 'a p1', save: false, page: 'none'}, [1, -1]);
     await jest.advanceTimersByTimeAsync(1000);
     expect((await done).outcome).toBe('done');
     expect(mockSn.calls.filter(c => !c.startsWith('getLayers') && !c.startsWith('getElements') && !c.startsWith('deleteFile'))).toEqual([
@@ -662,38 +434,6 @@ describe('TASK-0144 the dialog after a Draw', () => {
   });
 });
 
-describe('review of 2026-12-28: the look compare and the mark of a run', () => {
-  it('compares the two pictures with the Android module, and keeps both pages when it finds a difference', async () => {
-    const report = await draw('update', false);
-    expect(report.outcome).toBe('done');
-    expect(look.asked).toEqual([['/data/plugin/template-look-old.png', '/data/plugin/template-look-new.png', [], '', [], '', []]]);
-    setUp();
-    look.answer = {missing: 3, extra: 0, count: 3, left: 1, top: 1, right: 2, bottom: 2, ms: 9, oldInk: 10, newInk: 10, allowedMissing: 0, allowedExtra: 0};
-    expect((await draw('update', false)).outcome).toBe('old-not-removed');
-    expect(mockSn.calls).not.toContain('removeNotePage 0');
-  });
-
-  it('keeps both pages when the module answers something else', async () => {
-    look.answer = {missing: 0};
-    expect((await draw('update', false)).outcome).toBe('old-not-removed');
-  });
-
-  it('marks the run while it lasts, and only for a run that adds a page', async () => {
-    await draw('none', true);
-    expect(marks.written).toEqual([]);
-    await draw('add', false);
-    expect(marks.written).toEqual([JSON.stringify({note: '/Note/a.note', page: 0}), '']);
-  });
-
-  it('gives the page of a run that never ended on this note, once', async () => {
-    const page = {filePath: '/Note/a.note', page: 1, size: {width: 1920, height: 2560}};
-    marks.text = JSON.stringify({note: '/Note/a.note', page: 2});
-    expect(await takeUnfinishedRun({...page, filePath: '/Note/b.note'})).toBeNull();
-    expect(await takeUnfinishedRun(page)).toBe(3);
-    expect(await takeUnfinishedRun(page)).toBeNull();
-  });
-});
-
 describe('second review of 2026-12-28: a settings module that fails holds nothing up and never warns wrongly', () => {
   const page = {filePath: '/Note/a.note', page: 0, size: {width: 1920, height: 2560}};
   const settings = (NativeModules as unknown as {ComicPanelsSettings: {write: (path: string, text: string) => Promise<void>}}).ComicPanelsSettings;
@@ -720,33 +460,185 @@ describe('second review of 2026-12-28: a settings module that fails holds nothin
   });
 });
 
-describe('TASK-0151 the device calls for a sticker file', () => {
+/**
+ * The file module of the plugin as FileBytesModule.kt answers, over one note file kept as bytes. A picture is read as a
+ * PNG of the page's size. TASK-0194.
+ */
+function fileModule() {
+  const NOTE = '/Note/a.note';
+  const state = {note: backgroundNote([{}]), backups: new Map<string, Uint8Array>(), info: '', asked: [] as string[]};
+  const first = state.note.slice();
+  const base64 = (bytes: Uint8Array) => encodeBase64(bytes);
+  const bytes = (data: string) => decodeBase64(data);
+  const picture = (path: string) => pngOf(1920, 2560, mockSn.files.get(path)!.md5!);
+  const module = {
+    fileSize: async (path: string) => (path === NOTE ? state.note.length : picture(path).length),
+    readRange: async (path: string, start: number, length: number) => base64((path === NOTE ? state.note : picture(path)).slice(start, start + length)),
+    inode: async () => 77,
+    copyNote: async (_from: string, to: string, _replace: boolean, info: string) => {
+      state.asked.push('copyNote ' + to);
+      state.backups.set(to, state.note.slice());
+      state.info = info;
+      return true;
+    },
+    appendToNote: async (_path: string, length: number, _end: string, data: string) => {
+      state.asked.push('appendToNote');
+      if (state.note.length !== length) {
+        return false;
+      }
+      state.note = Uint8Array.from([...Array.from(state.note), ...Array.from(bytes(data))]);
+      return true;
+    },
+    cutNote: async (_path: string, length: number, _end: string, _start: string, _added: number, size: number) => {
+      state.asked.push('cutNote');
+      if (state.note.length !== size) {
+        return false;
+      }
+      state.note = state.note.slice(0, length);
+      return true;
+    },
+  };
+  return {state, first, module, NOTE};
+}
+
+describe('TASK-0194 "Update this page" on the device calls', () => {
   const modules = NativeModules as Record<string, unknown>;
+  const page = {filePath: '/Note/a.note', page: 0, size: {width: 1920, height: 2560}};
   afterEach(() => {
     delete modules.ComicPanelsFileBytes;
   });
 
-  it('without the module no file is read or written', async () => {
-    expect(await templateDevice.fileSize('/Note/a.note')).toBeNull();
-    expect(await templateDevice.readRange('/Note/a.note', 0, 4)).toBeNull();
-    expect(await templateDevice.writeSticker('/data/plugin/a.sticker', new Uint8Array(1))).toBe(false);
+  it('backs the note up, adds to its file, reloads and deletes the plugin\'s lines, and adds or removes no page', async () => {
+    const {state, first, module, NOTE} = fileModule();
+    modules.ComicPanelsFileBytes = module;
+    const lib = jest.requireMock('sn-plugin-lib') as {PluginCommAPI: {reloadFile: () => Promise<unknown>}};
+    const reload = lib.PluginCommAPI.reloadFile;
+    jest.spyOn(lib.PluginCommAPI, 'reloadFile').mockImplementation(async () => {
+      const text = String.fromCharCode(...Array.from(state.note));
+      const named = [...text.matchAll(/<PAGESTYLEMD5:([^>]*)_77>/g)].pop();
+      mockNote(NOTE)[0].template = named![1];
+      return reload();
+    });
+    const report = await draw('update', false);
+    expect(report).toMatchObject({outcome: 'done', pageNumber: 1});
+    expect(mockSn.calls.filter(c => /^(reloadFile|deletePageElements|insertNotePage|removeNotePage)/.test(c))).toEqual(['reloadFile', 'deletePageElements 0,2']);
+    const folder = (await templateDevice.pluginDir())!.replace(/\/+$/, '');
+    expect(state.asked).toEqual(['copyNote ' + folder + '/note-backup.bak', 'appendToNote']);
+    expect(state.backups.get(folder + '/note-backup.bak')).toEqual(first);
+    expect(JSON.parse(state.info)).toMatchObject({note: NOTE, page: 1, size: first.length});
+    expect(state.note.subarray(0, first.length)).toEqual(first);
+    expect(marks.written.map(t => (t === '' ? '' : JSON.parse(t).append ? 'length' : 'run'))).toEqual(['run', 'length', 'run', '']);
+    expect(mockNote(NOTE)[0].elements.map(el => el.uuid)).toEqual(['u-s1', 'u-s2']);
   });
 
-  it('reads a part of a file, writes only in the folder of the plugin, and answers null or false when the module refuses', async () => {
-    const written: string[][] = [];
-    modules.ComicPanelsFileBytes = {
-      fileSize: async () => 4,
-      readRange: async () => 'AQID/w==',
-      writeNewFile: async (path: string, data: string) => written.push([path, data]),
+  async function broken(extra: number) {
+    const {state, first, module, NOTE} = fileModule();
+    modules.ComicPanelsFileBytes = module;
+    const reader = {size: first.length, read: async (a: number, b: number) => first.subarray(a, b)};
+    const added = await backgroundBytes(reader, 0, {width: 1920, height: 2560}, {name: 'user_a', md5: 'abc_77', png: pngOf(1920, 2560)});
+    if (added.kind !== 'bytes') {
+      throw new Error(added.why);
+    }
+    state.note = Uint8Array.from([...Array.from(first), ...Array.from(added.bytes.subarray(0, extra))]);
+    // Page 5: not the page of the other tests, whose ended runs the module remembers.
+    marks.text = JSON.stringify({note: NOTE, page: 4, how: 'update', append: appendMark(added)});
+    return {state, first, module};
+  }
+
+  it('cuts off a write that broke off, at the next opening on that note', async () => {
+    const {state, first} = await broken(100);
+    expect(await takeUnfinishedRun(page)).toEqual({page: 5, how: 'update'});
+    expect(state.note).toEqual(first);
+    expect(marks.text).toBe('');
+  });
+
+  it('says that no cut is left only after the cut has answered (TASK-0194)', async () => {
+    const {state, first, module} = await broken(100);
+    let answer = () => {};
+    const cut = module.cutNote;
+    module.cutNote = async (...args: Parameters<typeof cut>) => {
+      await new Promise<void>(done => (answer = done));
+      return cut(...args);
     };
-    expect(await templateDevice.fileSize('/Note/a.note')).toBe(4);
-    expect(Array.from((await templateDevice.readRange('/Note/a.note', 0, 4))!)).toEqual([1, 2, 3, 255]);
-    const folder = (await templateDevice.pluginDir())!.replace(/\/+$/, '');
-    expect(await templateDevice.writeSticker(folder + '/a.sticker', Uint8Array.of(1, 2, 3, 255))).toBe(true);
-    expect(await templateDevice.writeSticker('/Note/a.sticker', Uint8Array.of(1))).toBe(false);
-    expect(written).toEqual([[folder + '/a.sticker', 'AQID/w==']]);
-    const refused = async () => Promise.reject(new Error('no'));
-    modules.ComicPanelsFileBytes = {fileSize: refused, readRange: refused, writeNewFile: refused};
-    expect([await templateDevice.fileSize('/x'), await templateDevice.readRange('/x', 0, 1), await templateDevice.writeSticker(folder + '/a.sticker', Uint8Array.of(1))]).toEqual([null, null, false]);
+    let free = false;
+    const run = takeUnfinishedRun(page, () => (free = true));
+    await jest.advanceTimersByTimeAsync(100);
+    expect(free).toBe(false);
+    answer();
+    await run;
+    expect(free).toBe(true);
+    expect(state.note).toEqual(first);
+  });
+
+  it('starts no cut after the time limit, and leaves the note and the mark as they are', async () => {
+    const {state, module} = await broken(100);
+    const was = state.note.slice();
+    const kept = marks.text;
+    let answer = () => {};
+    const size = module.fileSize;
+    module.fileSize = async (path: string) => {
+      await new Promise<void>(done => (answer = done));
+      return size(path);
+    };
+    let free = false;
+    const run = takeUnfinishedRun(page, () => (free = true));
+    await jest.advanceTimersByTimeAsync(CUT_LIMIT_MS - 1);
+    expect(free).toBe(false);
+    await jest.advanceTimersByTimeAsync(2);
+    expect(await run).toBeNull();
+    expect(free).toBe(true);
+    answer();
+    await jest.advanceTimersByTimeAsync(100);
+    expect(state.asked).not.toContain('cutNote');
+    expect(state.note).toEqual(was);
+    expect(marks.text).toBe(kept);
+  });
+
+  it('without a write that broke off, waits for nothing but the read of the mark', async () => {
+    const settings = (NativeModules as unknown as {ComicPanelsSettings: {write: (path: string, text: string) => Promise<void>}}).ComicPanelsSettings;
+    const write = settings.write;
+    settings.write = () => new Promise<void>(() => {});
+    try {
+      marks.text = JSON.stringify({note: page.filePath, page: 8, how: 'update'});
+      let free = false;
+      takeUnfinishedRun(page, () => (free = true)).catch(() => {});
+      await jest.advanceTimersByTimeAsync(0);
+      expect(free).toBe(true);
+      await jest.advanceTimersByTimeAsync(5000);
+    } finally {
+      settings.write = write;
+    }
+  });
+
+  it('cuts it also when another note is open, and says it at the next opening of that note', async () => {
+    const {state, first} = await broken(100);
+    expect(await takeUnfinishedRun({...page, filePath: '/Note/b.note'})).toBeNull();
+    expect(state.note).toEqual(first);
+    expect(await takeUnfinishedRun(page)).toEqual({page: 5, how: 'update'});
+  });
+
+  it('still reads the mark of a run that added a page, left by an earlier version (TASK-0209)', async () => {
+    // Page 7: not a page of the runs above.
+    marks.text = JSON.stringify({note: page.filePath, page: 6, how: 'add'});
+    expect(await takeUnfinishedRun(page)).toEqual({page: 7, how: 'add'});
+  });
+
+  it('cuts nothing from a file the note app has saved since', async () => {
+    const {state, first} = await broken(100);
+    state.note = backgroundNote([{}, {}]);
+    const was = state.note.slice();
+    await takeUnfinishedRun(page);
+    expect(state.note).toEqual(was);
+    expect(first.length).toBeLessThan(was.length);
+    expect(state.asked).not.toContain('cutNote');
+  });
+});
+
+describe('TASK-0203 the call that takes a layer away', () => {
+  it('hands the library the note, the page and the layer ids, and a refusal comes back as false', async () => {
+    mockSn.calls.length = 0;
+    expect(await templateDevice.deleteLayers('/Note/a.note', 0, [1])).toBe(true);
+    expect(await templateDevice.deleteLayers('/Note/a.note', 0, [3])).toBe(false);
+    expect(mockSn.calls).toEqual(['deleteLayers ["/Note/a.note",0,[1]]', 'deleteLayers ["/Note/a.note",0,[3]]']);
   });
 });

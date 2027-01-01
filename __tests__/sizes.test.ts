@@ -11,8 +11,11 @@ const SHARED = ['Look.tsx', 'PanelPicker.tsx', 'DropDown.tsx', 'HelpPage.tsx', '
 const FILES = ['App.tsx', ...readdirSync(join(ROOT, 'src')).filter(f => f.endsWith('.tsx') && !SHARED.includes(f)).map(f => 'src/' + f)];
 /** Styles of marks, which are drawn as characters but are no text: › and the − and + of a number. */
 const MARKS = ['chevron', 'sign'];
-/** The white ring of a grip on the picture, and the frame round a picked square or picture. */
-const NOT_LINES = ['handleDot', 'frame'];
+/**
+ * The white ring of a grip on the picture, the frame round a picked square or picture, and the border of a panel in a
+ * picture of the Layout page, which is the note's own border drawn small (TASK-0214).
+ */
+const NOT_LINES = ['handleDot', 'openDot', 'ring', 'frame', 'const onNote = {borderWidth'];
 
 type Found = {file: string; style: string; value: number};
 /** Every use of a style property in the sources, with the name of the style it stands in, and its number. */

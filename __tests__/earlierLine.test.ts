@@ -61,11 +61,12 @@ function cut(k: number) {
 
 /** The pixels in a window that the plan leaves other than the template's ink: black where there was none, or white. */
 function changed(plan: Plan, ink: (x: number, y: number) => boolean, win: {left: number; top: number; right: number; bottom: number}): string[] {
-  const lines = plannedLines(planChanges(plan));
+  // One object for each line, made once: `hits` works out a line's answer function once for each object.
+  const lines = plannedLines(planChanges(plan)).map(l => ({a: l.a, b: l.b, widthPx: l.widthPx, white: !!l.white}));
   const out: string[] = [];
   for (let y = win.top; y <= win.bottom; y++) {
     for (let x = win.left; x <= win.right; x++) {
-      const over = lines.filter(l => hits({a: l.a, b: l.b, widthPx: l.widthPx, white: !!l.white}, x, y)).pop();
+      const over = lines.filter(l => hits(l, x, y)).pop();
       const black = over ? !over.white : ink(x, y);
       if (black !== ink(x, y)) {
         out.push((black ? 'black ' : 'white ') + x + ',' + y);

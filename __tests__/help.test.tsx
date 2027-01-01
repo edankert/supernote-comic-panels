@@ -1,10 +1,11 @@
 /** TASK-0099: the round "?" of the working page and the page it opens, driven in the real App with a stand-in for the device. */
 import React from 'react';
-import {Dimensions, Image, Pressable, Text, TextInput, View} from 'react-native';
+import {Dimensions, Image, Pressable, Text, View} from 'react-native';
 import TestRenderer, {act} from 'react-test-renderer';
 import type {ReadElement} from '../src/panels';
 import {type Layer} from '../src/plan';
 import {TEMPLATE_PAGE_REPLACED_WARNING} from '../src/template';
+import {isPlainField} from '../testing/fields';
 
 let mockPress: ((e: {id: number}) => void) | null = null;
 jest.mock('../src/pageNumbers', () => require('../testing/asLastSet').asLastSet());
@@ -232,7 +233,7 @@ describe('the "?" and the help page', () => {
     const collect = () => {
       // The button between the columns shows its words with an arrow after them (TASK-0166).
       texts().forEach(t => words.add(t.replace(/ →$/, '')));
-      [...tree.root.findAllByType(Pressable), ...tree.root.findAllByType(TextInput)].forEach(p => p.props.accessibilityLabel && words.add(p.props.accessibilityLabel));
+      [...tree.root.findAllByType(Pressable), ...tree.root.findAll(isPlainField)].forEach(p => p.props.accessibilityLabel && words.add(p.props.accessibilityLabel));
     };
     await open();
     collect();
@@ -251,12 +252,9 @@ describe('the "?" and the help page', () => {
     await press('Template');
     await press('Page set-up');
     collect();
+    await press('Back');
     await press('Panel layers');
     collect();
-    await press('Back');
-    await press('Page');
-    collect();
-    await press('Update this page');
     await press('Back');
     await press('Templates');
     collect();

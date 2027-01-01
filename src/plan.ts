@@ -499,6 +499,14 @@ export const USE_FOR_NEW_PAGES_ROW = 'Use for new pages';
 /** The two columns of values on Page set-up (TASK-0164). */
 export const THIS_PAGE_COLUMN = 'This page';
 export const NEW_PAGES_COLUMN = 'New pages';
+/** The button of Page set-up that gives "This page" the values of "New pages", and the one for the defaults (TASK-0212). */
+export const USE_FOR_THIS_PAGE_ROW = 'Use for this page';
+export const RESET_ROW = 'Reset to defaults';
+/** The sections of the table of Page set-up that have no name elsewhere. */
+export const MARGINS_SECTION = 'Margins';
+export const BORDERS_SECTION = 'Borders';
+/** Said when "Use for this page" leaves the margins, since what is planned lies inside them. */
+export const MARGINS_STAY_MESSAGE = 'The margins stay: planned panels lie inside them.';
 /** Said too when the page's width is not in the list: which one new pages take. */
 export function nearestWidthLine(label: string, px: number): string {
   return 'New pages take the border width ' + label + ", the nearest to this page's " + px + ' px.';
@@ -600,12 +608,13 @@ export function marginLabel(px: number): string {
 }
 
 /**
- * The names of the two gap drop-downs, after the way the gap is measured: "Horizontal" from left to right, between two
- * panels next to each other, and "Vertical" from the top down (TASK-0065).
+ * The names of the two gaps (TASK-0208, the owner's card of 2026-12-31): "Horizontal" is the gap between panels on top of each
+ * other, which runs from left to right as a line of "Horizontal line" does, and "Vertical" the gap between panels side by
+ * side. The keys say how the panels stand (`sideBySide`, `stacked`), and settings.json keeps each value under its key.
  */
-export const GAP_NAMES = {sideBySide: 'Horizontal', stacked: 'Vertical'};
+export const GAP_NAMES = {sideBySide: 'Vertical', stacked: 'Horizontal'};
 /** The names a screen reader gives the two gap drop-downs. */
-export const GAP_DROP_DOWN_NAMES = {sideBySide: 'Horizontal gap', stacked: 'Vertical gap'};
+export const GAP_DROP_DOWN_NAMES = {sideBySide: 'Vertical gap', stacked: 'Horizontal gap'};
 
 /** The word at the right of the main page's title bar: the one control that changes the note. */
 export const DRAW_BUTTON_LABEL = 'Draw';
@@ -622,17 +631,17 @@ export const SUBPAGE_TITLES = {layout: 'Layout', layer: 'Layer'};
 /** The band of the list of layouts on a page with panels (TASK-0103): a pick replaces them, and Undo brings them back. */
 export const LAYOUT_REPLACES_MESSAGE = 'A layout replaces every panel on this page.';
 /** The second sentence when the template's own panels stay in the page's background, because Draw does not rebuild the background. */
-export const LAYOUT_TEMPLATE_STAYS_MESSAGE = "The template's panels stay in the background. To leave them out, choose Template under the picture, with Page on Update this page.";
+export const LAYOUT_TEMPLATE_STAYS_MESSAGE = "The template's panels stay in the background. To leave them out, choose Template under the picture.";
 /** The band of the list of layouts: `replaces` when the page has panels, `templateStays` when the template's panels would stay behind the new ones. */
 export function layoutBandLine(replaces: boolean, templateStays: boolean): string {
   return [replaces ? LAYOUT_REPLACES_MESSAGE : '', templateStays ? LAYOUT_TEMPLATE_STAYS_MESSAGE : ''].filter(s => s !== '').join(' ');
 }
 
-/** The row of Page set-up with the ticked layers, and the title of the list it opens. */
+/** The row of the working page with the ticked layers, and the title of the list it opens. */
 export const PANEL_LAYERS_ROW = 'Panel layers';
 export const PANEL_LAYERS_TITLE = 'Panel Layers';
 export const SELECT_HINT_MESSAGE = 'Tap a panel to select it. Tap it again to unselect it.';
-export const NOTHING_TICKED_MESSAGE = 'Nothing is ticked. Tick a layer under Page set-up, Panel layers, so the panels can be found.';
+export const NOTHING_TICKED_MESSAGE = 'Nothing is ticked. Tick a layer under Panel layers, so the panels can be found.';
 export const NO_PANEL_THERE_MESSAGE = 'No panel was found there. Tap inside a panel.';
 export const CLEAR_TICK_MESSAGE = 'Tick a layer to choose what to clear. Nothing is removed until a layer is ticked.';
 export const CLEAR_PAGE_NOTE = 'Nothing is removed on this page. Go back with ‹ to plan the clear, and Draw removes the drawing.';
@@ -675,7 +684,7 @@ export const SELECT_PANEL_FIRST_MESSAGE = 'Select a panel on the main page first
 /** A tap on an empty place beside a slanted border (TASK-0108). */
 export const SLANTED_SPOT_MESSAGE = 'A border beside this empty place is slanted, so it cannot be used.';
 export const SHARED_SIDE_STAYS_MESSAGE = 'One side is also the border of the panel next to it, so it stays. Merge the two panels to remove it.';
-export const NOT_FOUR_REMOVE_MESSAGE = 'This panel does not have four straight sides, so only the lines Comic Panels drew can be taken off it.';
+export const NOT_FOUR_REMOVE_MESSAGE = 'The border of this panel is not straight, so it cannot be taken off.';
 export const NOTHING_DRAWN_MESSAGE = 'Comic Panels has drawn nothing on the ticked layers, so there is nothing to take away.';
 export const TEMPLATE_PANELS_STAY_MESSAGE = "The template's panels stay. Select them and choose Border off to cover their borders in white.";
 export const SHARED_SIDE_STYLE_MESSAGE = 'One side is shared with the panel next to it, so it changes for both.';
@@ -738,14 +747,6 @@ export function borderLogLine(what: string, n: {black: number; white: number; ta
 /** The two rows of Grid: how many panels from left to right, and how many from top to bottom. */
 export const GRID_ROW_NAMES = {across: 'Columns', down: 'Rows'};
 
-/** The short name of a place a line snaps to, as the column shows it while the pen is down (TASK-0140, TASK-0141). */
-export function snapName({kind, where}: {kind: SnapKind; where?: string}): string {
-  const names: Record<SnapKind, string> = {middle: '1/2', third: '1/3', 'two-thirds': '2/3', quarter: '1/4', 'three-quarters': '3/4', fifth: '1/5', 'two-fifths': '2/5', 'three-fifths': '3/5', 'four-fifths': '4/5', gap: 'gap', border: 'outer border', margin: 'margin', corner: 'corner'};
-  return kind === 'gap' && where ? 'gap ' + where : names[kind];
-}
-/** The name of an end grip's snap to the angle of another slanted border. */
-export const SAME_ANGLE_NAME = 'same angle';
-
 /** Where a snapped line lies, as the band names it (TASK-0038). */
 export const SNAP_WORDS: Record<SnapKind, string> = {
   middle: 'in the middle',
@@ -753,14 +754,10 @@ export const SNAP_WORDS: Record<SnapKind, string> = {
   'two-thirds': 'at two thirds',
   quarter: 'at one quarter',
   'three-quarters': 'at three quarters',
-  fifth: 'at one fifth',
-  'two-fifths': 'at two fifths',
-  'three-fifths': 'at three fifths',
-  'four-fifths': 'at four fifths',
-  gap: 'in line with the gap beside it',
+  gap: 'in line with another gap',
   border: 'in line with the outer border of another panel',
   margin: 'on the margin',
-  corner: 'with its end on a corner beside it',
+  corner: 'in line with a gap or a corner',
 };
 /**
  * The names of the two ends of a line (TASK-0038): a line between panels side by side runs from the top to
@@ -776,27 +773,12 @@ export function angleLabel(degrees: number): string {
   const tenths = Math.round(Math.abs(degrees) * 10);
   return `${degrees < 0 && tenths > 0 ? '−' : ''}${tenths / 10}°`;
 }
-/** The readout of a held line, one row per number: its two ends, measured on the page, and its angle. Each row has − and +. */
-export function lineReadout(direction: 'sideBySide' | 'stacked', numbers: {from: number; to: number; degrees: number}): {part: 'from' | 'to' | 'angle'; name: string; value: string}[] {
-  const names = POSITION_END_NAMES[direction];
-  return [
-    {part: 'from', name: names.from, value: positionLabel(numbers.from)},
-    {part: 'to', name: names.to, value: positionLabel(numbers.to)},
-    {part: 'angle', name: LINE_ANGLE_NAME, value: angleLabel(numbers.degrees)},
-  ];
-}
-/** The names of the rows that show where the middle of a selected line lies (TASK-0141). */
-export const PLACE_NAMES = {x: 'X', y: 'Y'};
-/**
- * The rows X and Y of a line: its middle. `moves` is true for the row whose − and + move the whole line: X for a line that
- * runs from top to bottom, Y for one from left to right.
- */
-export function placeReadout(held: {direction: 'sideBySide' | 'stacked'; ends: [{x: number; y: number}, {x: number; y: number}]}): {part: 'x' | 'y'; name: string; value: string; moves: boolean}[] {
-  const [a, b] = held.ends;
-  return (['x', 'y'] as const).map(part => ({part, name: PLACE_NAMES[part], value: positionLabel((a[part] + b[part]) / 2), moves: (part === 'x') === (held.direction === 'sideBySide')}));
-}
-/** The name of the readout's third row (TASK-0059). */
-export const LINE_ANGLE_NAME = 'Angle';
+/** The name of the row that moves the selected point of a line (TASK-0205). */
+export const SELECTED_NAME = 'Selected';
+/** The name of the row under it, which turns the line to whole degrees (TASK-0206). */
+export const ANGLE_NAME = 'Angle';
+/** The names of the sections at the foot of the column, each on a line across it (TASK-0208). */
+export const SECTION_NAMES = {gaps: 'Gaps', line: 'Line', grid: 'Grid'};
 /** The names of the three grips of a selected line (TASK-0064). */
 export const GRIP_NAMES = {
   sideBySide: {...POSITION_END_NAMES.sideBySide, middle: 'Middle of the line'},
@@ -826,7 +808,7 @@ export const LINE_REACH_PX = 24;
 export const LINE_SELECTED_MESSAGE = 'A line is selected. Drag a round grip to move it, or use − and +.';
 /** The band after a line was added or moved and Snap put it somewhere: the place it snapped to, or its angle; '' when it did not snap. */
 export function lineSnappedLine(snapped: SnapKind | null, degrees: number | null): string {
-  return snapped ? `The line is ${SNAP_WORDS[snapped]}.` : degrees !== null ? `The line is at ${angleLabel(degrees)}.` : '';
+  return snapped === 'corner' ? `One end is ${SNAP_WORDS.corner}.` : snapped ? `The line is ${SNAP_WORDS[snapped]}.` : degrees !== null ? `The line is at ${angleLabel(degrees)}.` : '';
 }
 /** Why a tap on a border selects nothing: a panel beside it has another shape than four straight sides (TASK-0064). */
 export const BORDER_NOT_HELD_MESSAGE = 'This border cannot be selected, because a panel beside it does not have four straight sides.';
@@ -1011,16 +993,13 @@ export function noUndoWarning(undo: UndoWay | null): string {
     layers: 'old lines are on another layer',
     spread: 'old lines are on two layers',
     neighbours: 'a line lies too close',
+    strokes: 'drawing lies between the old lines',
+    'no-lasso': 'the old lines cannot be selected',
     'new-layer': 'it makes a new layer',
   };
   const because = undo ? why[undo] : undefined;
   return because ? `Undo cannot take this Draw back: ${because}.` : '';
 }
-
-/** "Template" adds a page, which undo cannot take back (TASK-0132). */
-export const TEMPLATE_PAGE_ADDED = 'Draw adds a page after this one.';
-/** The same with nothing else that undo cannot take back; beside such a warning, `TEMPLATE_PAGE_ADDED` alone is enough. */
-export const TEMPLATE_PAGE_WARNING = `${TEMPLATE_PAGE_ADDED} Undo cannot take it back.`;
 
 // ---- Tags on the lines ----------------------------------------------------------------------------------------------
 
@@ -1598,6 +1577,33 @@ export function userBorderStrokes(elements: ReadElement[], layerIds: ReadonlySet
 }
 
 /**
+ * Why the panels saved in the background picture may not stand for the page as it is (TASK-0216), or null when they may.
+ * The Background Layer must be shown and ticked, no ticked layer may add a wall or hold a line of this plugin, and no
+ * straight line of the user's may wait to be told a border or not: that takes the template's walls. Lines on a layer the
+ * user unticked (`skip`, by name) are left out, as at every opening.
+ */
+export function whyNotFromPicture(
+  {hidden, ticks, elements, layers, skip}: {hidden: boolean; ticks: PanelSources; elements: ReadElement[]; layers: Layer[]; skip: ReadonlySet<string>},
+): string | null {
+  if (hidden) {
+    return 'the Background Layer is hidden';
+  }
+  if (!ticks.template) {
+    return 'the Background Layer is not ticked';
+  }
+  const ticked = new Set(ticks.layers.map(l => l.layerId));
+  if (ownStraightLines(elements, ticked, true).length > 0) {
+    return 'a ticked layer holds a line of this plugin';
+  }
+  if (wallEntries(elements, ticked, layers).length > 0) {
+    return 'a ticked layer holds a line or a white stroke that can change the panels';
+  }
+  const left = new Set(layers.filter(l => skip.has(l.name) && !ticked.has(l.layerId)).map(l => l.layerId));
+  const asked = new Set(elements.flatMap(e => (typeof e.el?.layerNum === 'number' && !left.has(e.el.layerNum) ? [e.el.layerNum] : [])));
+  return userBorderStrokes(elements, asked).length > 0 ? 'a straight line of yours could split a panel' : null;
+}
+
+/**
  * The page's own lines for Split and Merge (`PageLines` in edits.ts): this plugin's black lines on the ticked layers, the
  * user's straight lines there, and the walls for the same ticks with some of them left out. The walls for the last set of lines left out are kept.
  */
@@ -1736,10 +1742,6 @@ export type DrawPlanReport = {
   coverLines?: number;
   /** Whether the panel layer lies on top: it did already, Draw put it there, or it could not. Null when not asked for. */
   onTop?: 'already' | 'raised' | 'failed' | null;
-  /** With "Template": whether the panel layer lies just above the background, as `onTop` says for the top (TASK-0127). */
-  onBottom?: 'already' | 'lowered' | 'failed' | null;
-  /** The layer that could not be moved under the drawing. */
-  onBottomName?: string;
   /** True when the chosen layer also holds the user's drawing, so it got no white gaps. */
   sharedLayer?: boolean;
   /** The layer that could not be put on top, when it is not the layer of this Draw's lines. */
@@ -1757,6 +1759,8 @@ export type DrawPlanReport = {
   stickerSent?: boolean;
   /** True when the sticker's lines, read from the page after the Draw, lie more than 4 px off their place (TASK-0150). */
   misplaced?: boolean;
+  /** True when the new lines are not as long as planned after all was done (TASK-0188). */
+  wrongSize?: boolean;
   blackLines: number;
   whiteMarks: number;
   inserted: number;
@@ -1873,11 +1877,6 @@ export function layerNotOnTopLine(name: string | null): string {
   return `Comic Panels could not move ${name ?? 'the panel layer'} above the other layers. Move it to the top in the Supernote's layer list.`;
 }
 
-/** The sentence when `sortLayers` did not move the panel layer under the drawing (TASK-0127). Nothing is taken back. */
-export function layerNotAtBottomLine(name: string | null): string {
-  return `Comic Panels could not move ${name ?? 'the panel layer'} under your drawing. Move it to the bottom in the Supernote's layer list.`;
-}
-
 /** After a Draw that found no white to lay and nothing else to do (TASK-0121). */
 export function noGapsNeededLine(name: string | null): string {
   return `The panels on ${name ?? 'the layer'} need no white gaps, so nothing was drawn.`;
@@ -1944,9 +1943,6 @@ export function afterDrawPlanMessage(report: DrawPlanReport): string {
       if (report.onTop === 'failed') {
         parts.push(layerNotOnTopLine(report.onTopName ?? report.layerName));
       }
-      if (report.onBottom === 'failed') {
-        parts.push(layerNotAtBottomLine(report.onBottomName ?? report.layerName));
-      }
       if (report.linesMissing) {
         parts.push(LINES_MISSING_MESSAGE);
       }
@@ -1997,7 +1993,7 @@ export function afterDrawPlanMessage(report: DrawPlanReport): string {
  * In those seven, the Draw went in by way of the note's file, as before, and the note was reloaded.
  * - 'lost': lines may be on the page that the plugin could neither put in their place nor take away.
  */
-export type UndoWay = 'works' | 'clears' | 'layers' | 'spread' | 'strokes' | 'neighbours' | 'refused' | 'new-layer' | 'lost';
+export type UndoWay = 'works' | 'clears' | 'layers' | 'spread' | 'strokes' | 'neighbours' | 'no-lasso' | 'refused' | 'new-layer' | 'lost';
 
 /** The layer every element of a sticker names. The Supernote refuses a sticker whose elements name another layer. */
 export const STICKER_LAYER = 0;
@@ -2030,18 +2026,42 @@ export function boundsOf(points: Point[]): Rect {
   return r;
 }
 
+/** True for a page wider than high, as a note made landscape has. */
+export const isLandscape = (size: Size): boolean => size.width > size.height;
+
+/**
+ * On a landscape page the Supernote measures a sticker as if the page were upright: its selection box stops at the short
+ * side of the page (1930 px wide on 2560 x 1920, seen on a Manta; supernote-plugins-common REF-0004), and the lines stay
+ * whole. How far to the left the points are moved before the sticker is written, in whole pixels: on a landscape page the
+ * lines go to the left edge, so that the Supernote has something to measure, since lines that all lie right of that width
+ * might bring no selection box (never tried). On an upright page nothing moves.
+ */
+export function stickerShift(bounds: Rect, page: Size): number {
+  return isLandscape(page) ? Math.max(0, Math.floor(bounds.left)) : 0;
+}
+
 /**
  * Where the selection box of a sticker just put in must go so that its lines land in their place, when the lines cannot be
  * read back: the box keeps its width and height, and its middle goes to the middle of the lines. The Supernote puts a sticker
- * in the middle of the page, in a box a little wider than the lines.
+ * in the middle of the page, in a box a little wider than the lines. On a landscape page, lines wider than the short side
+ * are only partly in the box, from their left, so the box goes by its left edge: a margin left of the lines, the margin
+ * being the one the box shows in its height.
  */
-export function boxFor(bounds: Rect, box: Rect): Rect {
+export function boxFor(bounds: Rect, box: Rect, page?: Size): Rect {
   const width = Math.round(box.right - box.left);
   const height = Math.round(box.bottom - box.top);
-  const left = Math.round((bounds.left + bounds.right - width) / 2);
+  const cut = !!page && isLandscape(page) && bounds.right - bounds.left > page.height;
+  const shown = Math.max(0, (height - (bounds.bottom - bounds.top)) / 2);
+  // Lines as flat as one level line are in the smallest box, whose height says nothing about the margin at its side.
+  const margin = shown > MOST_MARGIN_PX ? BOX_ADDS_PX / 2 : shown;
+  // "+ 0" makes a -0 a 0.
+  const left = Math.round(cut ? bounds.left - margin : (bounds.left + bounds.right - width) / 2) + 0;
   const top = Math.round((bounds.top + bounds.bottom - height) / 2);
   return {left, top, right: left + width, bottom: top + height};
 }
+
+/** The widest a box's margin beside its lines is taken to be; boxes were seen up to 8 px wider than the points. */
+const MOST_MARGIN_PX = 40;
 
 /** The box moved back by `shift`, in whole pixels, with its width and height kept. */
 export function boxMovedBack(box: Rect, shift: Point): Rect {
@@ -2067,6 +2087,333 @@ export function placeLogLine(shift: Point | null): string {
   }
   const px = (v: number) => Math.round(v * 10) / 10;
   return 'sticker: the lines lie ' + px(shift.x) + ' px right and ' + px(shift.y) + ' px down of their place';
+}
+
+// ---- A tablet held the other way than the note (TASK-0188) ----------------------------------------------------------
+
+/**
+ * The share of its full size that `insertSticker` puts a sticker in at, when the tablet is held the other way than the
+ * note: three quarters on a Manta. The note app then shows the page larger and lays the sticker on that picture as it is,
+ * so the share is the page's width / the width it is shown at. That equals its short side / long side on the three models,
+ * whose pages have the size of the screen. Lines, pen width and selection box shrink alike
+ * (measured on a Manta, supernote-plugins-common REF-0004). With note and tablet held alike the
+ * share is 1.
+ */
+export const shrunkShare = (page: Size): number => Math.min(page.width, page.height) / Math.max(page.width, page.height);
+
+/** True when the window is wider than high and the note page is not, or the other way round. */
+export const heldOtherWay = (win: Size, page: Size): boolean => win.width > win.height !== isLandscape(page);
+
+/**
+ * How much larger than on the page a sticker is made while the tablet is held the other way than the note: as many times
+ * as the page is shown larger, so that it comes in at full size and is only moved.
+ */
+export const heldFactor = (page: Size): number => 1 / shrunkShare(page);
+
+/**
+ * How much larger than on the page the Supernote gives the thickness, the boxes and the text box sizes of the items of the
+ * open page: `heldFactor` while it is held the other way from the note, else 1. Points and `penWidth` are those of the page
+ * (seen on a Manta, TASK-0194).
+ */
+export const heldBy = (win: Size, page: Size): number => (heldOtherWay(win, page) ? heldFactor(page) : 1);
+
+/** A line element as far as its size goes. */
+type SizedElement = {geometry?: {points?: Point[]; penWidth?: number} | null};
+
+/** The elements with every length `k` times as large, from the page's left top: points and pen widths. */
+export function scaledElements<E extends Record<string, unknown>>(elements: E[], k: number): E[] {
+  return elements.map(el => {
+    const geometry = (el as SizedElement).geometry;
+    if (!geometry?.points) {
+      return el;
+    }
+    const points = geometry.points.map(p => ({...p, x: Math.round(p.x * k), y: Math.round(p.y * k)}));
+    const width = geometry.penWidth === undefined ? {} : {penWidth: Math.round(geometry.penWidth * k)};
+    return {...el, geometry: {...geometry, points, ...width}};
+  });
+}
+
+/** The width and height the elements draw: their points, each widened by half of its pen (96 pen units a pixel). */
+export function drawnSize(elements: Record<string, unknown>[]): Size {
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const el of elements) {
+    const geometry = (el as SizedElement).geometry;
+    const half = (geometry?.penWidth ?? 0) / 96 / 2;
+    for (const p of geometry?.points ?? []) {
+      [left, top, right, bottom] = [Math.min(left, p.x - half), Math.min(top, p.y - half), Math.max(right, p.x + half), Math.max(bottom, p.y + half)];
+    }
+  }
+  return {width: Math.max(0, right - left), height: Math.max(0, bottom - top)};
+}
+
+/** How far a side of a sticker file may be from the side of the lines sent: this share of it, and SENT_OFF_PX. */
+const SENT_OFF_SHARE = 0.01;
+const SENT_OFF_PX = 24;
+
+/**
+ * Whether the sticker file holds the lines as large as they were sent. Lines made larger reach past the page, and
+ * whether the Supernote keeps them there was seen for a part of the way only. A side held at the smallest selection says
+ * nothing.
+ */
+export function holdsSent(file: Size | null, sent: Size): boolean {
+  const fits = (got: number, want: number) =>
+    Math.abs(got - want) <= want * SENT_OFF_SHARE + SENT_OFF_PX || (want <= SMALLEST_BOX_PX && got <= SMALLEST_BOX_PX + SENT_OFF_PX);
+  return !!file && fits(file.width, sent.width) && fits(file.height, sent.height);
+}
+
+/** How far past the larger page a white line may reach before `whiteReachesPast` says the larger file will not hold it. */
+export const WHITE_PAST_PX = 24;
+
+/**
+ * How far, in px, the white lines among these elements reach past the edge of a page of this size: their points, widened
+ * by half of the pen. Lines made larger for a tablet held the other way are set against the page made as much larger.
+ * All three larger stickers the Manta made smaller than sent (2027-01-01, TASK-0219) had white lines reaching past it by
+ * more than WHITE_PAST_PX. Why the file is that much smaller is not known, so black lines past the page say nothing.
+ */
+export function whiteReachesPast(elements: Record<string, unknown>[], page: Size): number {
+  let past = 0;
+  for (const el of elements) {
+    const geometry = (el as {geometry?: {points?: Point[]; penWidth?: number; penColor?: number} | null}).geometry;
+    if (geometry?.penColor !== WHITE_PEN) {
+      continue;
+    }
+    const half = (geometry.penWidth ?? 0) / 96 / 2;
+    for (const p of geometry.points ?? []) {
+      past = Math.max(past, half - p.x, half - p.y, p.x + half - page.width, p.y + half - page.height);
+    }
+  }
+  return past;
+}
+
+/** How far the box of a larger sticker may be from the size its file and `k` ask for and still be only moved. */
+const LARGER_BOX_PX = 2;
+
+/**
+ * Where the box of a sticker made `k` times as large (`heldFactor`) goes. `bounds` hold the lines and the mark in their
+ * places, `file` is the size of the sticker file, and `margin` how far inside its upper left corner the points begin, in
+ * pixels of the file. The page shows the sticker at 1 / `k` of that, so the lines lie `margin / k` inside the box. Only
+ * the box and the file say where it goes, never lines read back: those were read a little too large (seen on a Manta,
+ * TASK-0191). A box of another size than `file / k`, as after the tablet was turned meanwhile, is asked for at that size.
+ */
+export function largerRect(bounds: Rect, margin: Point, box: Rect, file: Size, k: number): Rect {
+  // One side of the rectangle: where it starts and how long it is. The Supernote makes no selection smaller than
+  // SMALLEST_BOX_PX, so a box at that size round a smaller sticker keeps its size, with the sticker in its middle.
+  const side = (from: number, measured: number, full: number): [number, number] => {
+    if (Math.abs(measured - full) <= LARGER_BOX_PX) {
+      return [Math.round(from), measured];
+    }
+    return measured > full && measured <= SMALLEST_BOX_PX + BOX_OFF_PX ? [Math.round(from + (full - measured) / 2), measured] : [Math.round(from), Math.round(full)];
+  };
+  const [left, width] = side(bounds.left - margin.x / k, box.right - box.left, file.width / k);
+  const [top, height] = side(bounds.top - margin.y / k, box.bottom - box.top, file.height / k);
+  return {left: left + 0, top: top + 0, right: left + 0 + width, bottom: top + 0 + height};
+}
+
+/** What the selection box of a sticker adds to the lines it measures, about, in page pixels. */
+const BOX_ADDS_PX = 12;
+/** The Supernote makes no selection smaller than this, so a box near it says nothing about the size of its lines. */
+const SMALLEST_BOX_PX = 180;
+/** How far the side of a box may be from what is expected of it: this share of it, and BOX_OFF_PX. */
+const BOX_OFF_SHARE = 0.08;
+const BOX_OFF_PX = 24;
+
+/**
+ * The size the box of a new sticker says it was put in at: 1, `shrunkShare`, or null when the box does not tell. The
+ * longer side of the box is set against the longer side of the lines. On a landscape page a box may or may not be cut at
+ * the short side (both were seen), so there, for lines wider than that, only the heights are set against each other.
+ * It does not tell for lines so small that the smallest box may hide the difference,
+ * or for a box that fits neither size.
+ */
+export function boxShare(bounds: Rect, box: Rect, page: Size): number | null {
+  const small = shrunkShare(page);
+  const width = bounds.right - bounds.left;
+  const height = bounds.bottom - bounds.top;
+  const mayBeCut = isLandscape(page) && width > page.height;
+  const full = (mayBeCut ? height : Math.max(width, height)) + BOX_ADDS_PX;
+  if (full * small <= SMALLEST_BOX_PX + BOX_OFF_PX) {
+    return null;
+  }
+  const side = mayBeCut ? box.bottom - box.top : Math.max(box.right - box.left, box.bottom - box.top);
+  const fits = (expected: number) => Math.abs(side - expected) <= expected * BOX_OFF_SHARE + BOX_OFF_PX;
+  const share = Math.abs(side - full * small) < Math.abs(side - full) ? small : 1;
+  return fits(full * share) ? share : null;
+}
+
+type TaggedLine = {tag: string; a: Point; b: Point};
+
+/** A line shorter than this across and down says nothing about the size: reads are whole pixels, up to 1 off each. */
+const LINE_TELLS_PX = 40;
+
+const extentOf = (a: Point, b: Point): number => Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+
+/** The two ends of each planned line as `held` has them, found by its tag. Lines that are not there are left out. */
+function readEnds(planned: TaggedLine[], held: ListedElement[]): {line: TaggedLine; a: Point; b: Point}[] {
+  const byTag = new Map(held.map(el => [el?.userData, el]));
+  return planned.flatMap(line => {
+    const pts = byTag.get(line.tag)?.geometry?.points;
+    return Array.isArray(pts) && pts.length >= 2 ? [{line, a: pts[0], b: pts[pts.length - 1]}] : [];
+  });
+}
+
+/** The size each line that is long enough was read at, as a share of its planned length. */
+function lengthShares(planned: TaggedLine[], held: ListedElement[]): {length: number; share: number}[] {
+  return readEnds(planned, held).flatMap(({line, a, b}) => {
+    const length = extentOf(line.a, line.b);
+    return length >= LINE_TELLS_PX ? [{length, share: extentOf(a, b) / length}] : [];
+  });
+}
+
+const nearShare = (read: {length: number; share: number}, share: number): boolean =>
+  Math.abs(read.share - share) * read.length <= Math.max(OFF_PLACE_PX, read.length * share * BOX_OFF_SHARE);
+
+/** The one size the lines read back agree on, 1 or `shrunkShare`; null when none is read or they do not agree. */
+export function linesShare(planned: TaggedLine[], held: ListedElement[] | null, page: Size): number | null {
+  const reads = lengthShares(planned, held ?? []);
+  const found = [1, shrunkShare(page)].filter(share => reads.length > 0 && reads.every(r => nearShare(r, share)));
+  return found.length === 1 ? found[0] : null;
+}
+
+/**
+ * The size the box of a new sticker says it was put in at when the size of its file is known (`getStickerSize`, which gave
+ * the full size on a Manta also for a sticker put in small): the longer side of the box against the longer side of the
+ * file, 1 or `shrunkShare`, else null. On a landscape page file and box are cut at the short side alike. A box near the
+ * smallest selection says nothing when it is as large as the file: it is not known what the file of a very small sticker
+ * gives, and were both held at the smallest size, a sticker put in small would read as full size.
+ */
+export function fileShare(file: Size | null, box: Rect, page: Size): number | null {
+  if (!file || !(file.width > 0) || !(file.height > 0)) {
+    return null;
+  }
+  const side = Math.max(box.right - box.left, box.bottom - box.top);
+  const share = side / Math.max(file.width, file.height);
+  if (Math.abs(share - shrunkShare(page)) <= FILE_OFF_SHARE) {
+    return shrunkShare(page);
+  }
+  return Math.abs(share - 1) <= FILE_OFF_SHARE && side > SMALLEST_BOX_PX + BOX_OFF_PX ? 1 : null;
+}
+
+/** How far the box over the file may be from 1 or from `shrunkShare`: both are whole pixels. */
+const FILE_OFF_SHARE = 0.05;
+
+/**
+ * The share each source gives for a new sticker (null: it does not tell), and the one Draw goes by. `file` is left out
+ * when the size of the sticker file was not asked for.
+ */
+export type StickerSize = {file?: number | null; box: number | null; lines: number | null; window: number; used: number};
+
+/**
+ * The size a new sticker was put in at. The size of its file counts when it was asked for and tells (`fileShare`), else
+ * the box when it tells. When neither does, lines read back small are
+ * believed, since they cannot read small otherwise; lines read at full size may be the sticker's own points from before
+ * it was shrunk, so then the way the tablet is held, told by the window, decides.
+ */
+export function stickerSize(planned: TaggedLine[], held: ListedElement[] | null, bounds: Rect, box: Rect, page: Size, win: Size, file?: Size | null): StickerSize {
+  const small = shrunkShare(page);
+  const byBox = boxShare(bounds, box, page);
+  const byLines = linesShare(planned, held, page);
+  const byWindow = heldOtherWay(win, page) ? small : 1;
+  const byFile = file === undefined ? undefined : fileShare(file, box, page);
+  return {file: byFile, box: byBox, lines: byLines, window: byWindow, used: byFile ?? byBox ?? (byLines === small ? small : byWindow)};
+}
+
+const middleOf = (values: number[]): number => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2;
+};
+
+/**
+ * The rectangle `resizeLassoRect` is asked for when a sticker was put in small: the box divided by the share, in whole
+ * pixels, with the lines in their place. The Supernote scales the lines and the pen width with the box, from its left and
+ * top edges, also the part right of a cut box (seen on a Manta). The lines read back say where the
+ * box must go, at the small size or at full size. When none can be read, the box goes where `boxFor` puts one of that size.
+ */
+export function fullSizeRect(planned: TaggedLine[], held: ListedElement[] | null, bounds: Rect, box: Rect, page: Size, size: StickerSize): Rect {
+  const boxWidth = box.right - box.left;
+  const boxHeight = box.bottom - box.top;
+  const width = Math.round(boxWidth / size.used);
+  const height = Math.round(boxHeight / size.used);
+  const ends = size.lines === size.used ? readEnds(planned, held ?? []) : [];
+  if (ends.length === 0) {
+    // Lines read at full size while the box is small (a Manta): they lie where they would with the box at this left and
+    // top at full size, and the resize scales from those two edges (TASK-0189).
+    const byMiddle = boxFor(bounds, {left: 0, top: 0, right: width, bottom: height}, page);
+    const shift = size.lines === 1 ? placementShift(planned, held ?? [], page) : null;
+    if (!shift) {
+      // Nothing read back that tells: by the middle, the last way out.
+      return byMiddle;
+    }
+    // A side held at the smallest selection is wider than its lines ask for, so its edge says nothing about where they
+    // lie; across it the box goes by its middle. Lines so narrow reach no page edge.
+    const tells = (side: number) => side > SMALLEST_BOX_PX + BOX_OFF_PX;
+    const left = tells(boxWidth) ? Math.round(box.left - shift.x) + 0 : byMiddle.left;
+    const top = tells(boxHeight) ? Math.round(box.top - shift.y) + 0 : byMiddle.top;
+    return {left, top, right: left + width, bottom: top + height};
+  }
+  const lefts: number[] = [];
+  const tops: number[] = [];
+  for (const {line, a, b} of ends) {
+    // The same way round as planned, or the two ends swapped.
+    const same = (line.b.x - line.a.x) * (b.x - a.x) + (line.b.y - line.a.y) * (b.y - a.y) >= 0;
+    for (const [want, is] of same ? [[line.a, a], [line.b, b]] : [[line.a, b], [line.b, a]]) {
+      lefts.push(want.x - (is.x - box.left) * (width / boxWidth));
+      tops.push(want.y - (is.y - box.top) * (height / boxHeight));
+    }
+  }
+  const left = Math.round(middleOf(lefts)) + 0;
+  const top = Math.round(middleOf(tops)) + 0;
+  return {left, top, right: left + width, bottom: top + height};
+}
+
+/** How far the lengths in `held` are from the planned ones, in pixels: the middle one of the lines found. */
+function lengthOff(planned: TaggedLine[], held: ListedElement[]): number {
+  const off = readEnds(planned, held).map(({line, a, b}) => Math.abs(extentOf(a, b) - extentOf(line.a, line.b)));
+  return off.length > 0 ? middleOf(off) : 0;
+}
+
+/**
+ * The items of the selection of a new sticker with their points in page pixels (TASK-0189). On a landscape page a Manta
+ * gives x times long side / short side and y times short side / long side (log of 2026-12-30); those are turned back. A
+ * Supernote may read right, so the lengths planned say which of the two is meant: the lines at their full length turned back,
+ * else as read, else at the small size (`shrunkShare`) turned back, else as read. When neither fits, whichever is closer in length. An upright page is left as read.
+ */
+export function inPageUnits<E extends ListedElement>(planned: TaggedLine[], held: E[], page: Size): E[] {
+  if (!isLandscape(page)) {
+    return held;
+  }
+  const [x, y] = [page.height / page.width, page.width / page.height];
+  const turned = held.map(el => {
+    const points = el?.geometry?.points;
+    return Array.isArray(points) ? {...el, geometry: {...el.geometry, points: points.map(p => ({...p, x: p.x * x, y: p.y * y}))}} : el;
+  });
+  const fits = (list: E[], share: number) => {
+    const reads = lengthShares(planned, list);
+    return reads.length > 0 && reads.every(r => nearShare(r, share));
+  };
+  for (const share of [1, shrunkShare(page)]) {
+    if (fits(turned, share)) {
+      return turned;
+    }
+    if (fits(held, share)) {
+      return held;
+    }
+  }
+  return lengthOff(planned, turned) < lengthOff(planned, held) ? turned : held;
+}
+
+/** How far the length of a new line may be from its planned length before it counts as the wrong size, in page pixels. */
+export const OFF_SIZE_PX = 6;
+
+/** True when most of the new lines that are found are not as long as planned (TASK-0188). False when none is found. */
+export function wrongSize(planned: TaggedLine[], list: ListedElement[]): boolean {
+  const ends = readEnds(planned, list);
+  const off = ends.filter(({line, a, b}) => Math.abs(extentOf(a, b) - extentOf(line.a, line.b)) > OFF_SIZE_PX);
+  return off.length * 2 > ends.length;
+}
+
+/** The share of their planned length the new lines were read at, for the log; null when none tells. */
+export function readShare(planned: TaggedLine[], list: ListedElement[] | null): number | null {
+  const reads = lengthShares(planned, list ?? []);
+  return reads.length > 0 ? middleOf(reads.map(r => r.share)) : null;
 }
 
 /** True when two boxes are the same, give or take a pixel. A box already in its place is not moved. */
@@ -2228,6 +2575,37 @@ export function oldLinesLasso(lines: {a: Point; b: Point; widthPx: number}[], pa
   return short ? null : limited;
 }
 
+/** How far inside the rectangle a line must run for the lasso to be sure to hold it: a read point can be 1 px off. */
+const LASSO_SURE_PX = 1;
+
+/**
+ * Whether a lasso round `rect` is sure to hold the straight line from `a` to `b`. The Supernote takes a straight line when
+ * the rectangle only touches it (measured, supernote-plugins-common REF-0019). Only its middle line counts, and it must
+ * run LASSO_SURE_PX inside the rectangle.
+ */
+export function lassoSureToHold(rect: Rect, a: Point, b: Point): boolean {
+  let from = 0;
+  let to = 1;
+  const [dx, dy] = [b.x - a.x, b.y - a.y];
+  for (const [step, room] of [
+    [-dx, a.x - rect.left - LASSO_SURE_PX],
+    [dx, rect.right - LASSO_SURE_PX - a.x],
+    [-dy, a.y - rect.top - LASSO_SURE_PX],
+    [dy, rect.bottom - LASSO_SURE_PX - a.y],
+  ]) {
+    if (step === 0) {
+      if (room < 0) {
+        return false;
+      }
+    } else if (step < 0) {
+      from = Math.max(from, room / step);
+    } else {
+      to = Math.min(to, room / step);
+    }
+  }
+  return from <= to;
+}
+
 /** An item of the page as Draw reads it before the lasso: what `lassoKeepOut` looks at. */
 export type KeepOutElement = {layerNum?: number; geometry?: {points?: Point[] | null; penWidth?: number} | null};
 
@@ -2298,6 +2676,8 @@ export function noUndoLine(undo: UndoWay | null): string | null {
       return "The Supernote's undo can't take this Draw back, because the lines it took away lie on more than one layer.";
     case 'strokes':
       return `${start} other lines or drawing lie among the old border lines.`;
+    case 'no-lasso':
+      return `${start} the old border lines could not be selected on their own.`;
     case 'neighbours':
       return `${start} another line lies too close to the old border lines to take them away on their own.`;
     case 'refused':

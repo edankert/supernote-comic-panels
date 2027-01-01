@@ -6,10 +6,14 @@
  */
 
 import React from 'react';
-import {StyleSheet, Text, TextInput, View} from 'react-native';
+import {StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {KeyboardRoom} from './KeyboardRoom';
 import {BLACK, LINE, MARGIN, OFF_OPACITY, SENTENCE_SIZE, TEXT_SIZE, TICK_SIZE, Tick, WHITE} from './Look';
-import {ListWindow, SettingRow, TitleBar} from './PanelPicker';
+import {needsKeyboardRoom} from './MainLayout';
+import {ListWindow} from './ListWindow';
+import {SettingRow, TitleBar} from './PanelPicker';
 import {NEW_LAYER_LABEL, NEW_LAYER_NAME_HINT, NO_FREE_LAYER_MESSAGE, SUBPAGE_TITLES, freeLayerId, layersTopFirst, type Layer, type LayerPick} from './plan';
+import {TapToType} from './TapToType';
 
 export type LayerPageProps = {
   layers: Layer[];
@@ -23,6 +27,7 @@ export type LayerPageProps = {
 
 export function LayerPage({layers, pick, onPick, newName, onNewName, onBack}: LayerPageProps): React.JSX.Element {
   const canMake = freeLayerId(layers) !== null;
+  const room = needsKeyboardRoom(useWindowDimensions());
   return (
     <View style={styles.page}>
       <TitleBar title={SUBPAGE_TITLES.layer} onBack={onBack} />
@@ -47,7 +52,7 @@ export function LayerPage({layers, pick, onPick, newName, onNewName, onBack}: La
         {canMake ? null : <Text style={styles.sentence}>{NO_FREE_LAYER_MESSAGE}</Text>}
         {canMake && pick === 'new' ? (
           <View style={styles.nameBox}>
-            <TextInput
+            <TapToType
               accessibilityLabel={NEW_LAYER_NAME_HINT}
               style={styles.name}
               value={newName}
@@ -55,10 +60,10 @@ export function LayerPage({layers, pick, onPick, newName, onNewName, onBack}: La
               placeholder={NEW_LAYER_NAME_HINT}
               placeholderTextColor="#777777"
               autoCorrect={false}
-              returnKeyType="done"
             />
           </View>
         ) : null}
+        {room ? <KeyboardRoom /> : null}
       </ListWindow>
     </View>
   );

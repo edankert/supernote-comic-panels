@@ -62,14 +62,10 @@ function paint(on: Uint8Array, l: Line, value: number): void {
   // A long slanted line is painted near the line alone: along x when it is nearly level, along y when nearly upright.
   const [dx, dy] = [l.b.x - l.a.x, l.b.y - l.a.y];
   const flat = Math.abs(dx) >= Math.abs(dy);
+  // One object for all the pixels of the line: `hits` works out a line's answer function once for each object.
+  const line = {...l, white: !!l.white};
   const set = (x: number, y: number) => {
-    if (
-      x >= x0 &&
-      x <= x1 &&
-      y >= y0 &&
-      y <= y1 &&
-      hits({...l, white: !!l.white}, x, y)
-    ) {
+    if (x >= x0 && x <= x1 && y >= y0 && y <= y1 && hits(line, x, y)) {
       on[y * SIZE.width + x] = value;
     }
   };

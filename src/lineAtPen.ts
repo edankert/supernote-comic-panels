@@ -8,18 +8,19 @@
  */
 
 import {OnCells, everyPanelPoints, firstState, keptOf, selectedAt, snapFacts, wallsOf, type CutState} from './cutOutlines';
-import {lineSnapTargets, moveGrip, snapGripAngle, snapLine, type HeldLine, type InfLine, type LineGrip, type PageLine, type SelectedPanel, type SlantSnap, type SnapKind, type SnapTarget} from './edits';
+import {heldNumbers, lineSnapTargets, moveGrip, snapGripAngle, snapLine, type HeldLine, type InfLine, type LineGrip, type PageLine, type SelectedPanel, type SlantSnap, type SnapKind, type SnapTarget} from './edits';
 import type {Point, Size} from './geometry';
 import type {SplitDirection} from './layouts';
 import {cellIn} from './pixels';
-import {SAME_ANGLE_NAME, snapName} from './plan';
+import {TEXT_SIZE} from './Look';
+import {angleLabel, positionLabel} from './plan';
 import {forSnap, onOutlines, outlinesKept, outlinesOf, planChanges, type Plan} from './requests';
 
 /**
  * The numbers of the line under the pen, which the column shows while the pen is down (TASK-0141): told here by the grips and
- * the pen layer, and heard by the column alone, so nothing else is drawn again. `name` is the place or angle Snap put it on.
+ * the pen layer, and heard by the column alone, so nothing else is drawn again.
  */
-export type PenNumbers = {direction: SplitDirection; ends: [Point, Point]; degrees: number; name: string | null};
+export type PenNumbers = {direction: SplitDirection; ends: [Point, Point]; point: LineGrip};
 let listeners: ((numbers: PenNumbers | null) => void)[] = [];
 export const penReadout = {
   set(numbers: PenNumbers | null): void {
@@ -39,13 +40,19 @@ export const penReadout = {
  * it crosses. `snapped` is what Snap put it on. `known` is false when the kept panels could not tell: the line then runs
  * across the whole page at the pen. `guide` is there when it snapped: where what it lines up with lies along the page.
  */
-export type PenLine = {direction: SplitDirection; at: number; spans: [number, number][]; snapped: SnapKind | null; known: boolean; guide?: number; name?: string};
+export type PenLine = {direction: SplitDirection; at: number; spans: [number, number][]; snapped: SnapKind | null; known: boolean; guide?: number; marks?: Mark[]};
+
+/**
+ * A place Snap takes, as the picture marks it (TASK-0204), at a page point: a short line along a line that is `upright` or
+ * level. Corners and ends of gaps take a line without one.
+ */
+export type Mark = {at: Point; upright: boolean};
 
 /**
  * The line of a pen as the screen draws it: its stretches, `black` when Snap put it there (solid black, else grey and
  * dashed), and the ends of the thin line across the page on what it lines up with, or null (TASK-0118).
  */
-export type PenShown = {segments: [Point, Point][]; black: boolean; guide: [Point, Point] | null; numbers?: PenNumbers};
+export type PenShown = {segments: [Point, Point][]; black: boolean; guide: [Point, Point] | null; numbers?: PenNumbers; marks?: Mark[]; rings?: Point[]};
 
 /** The line across the page at the place `at`, along which a line of this direction lies. */
 export function guideLine(direction: SplitDirection, at: number, page: Size): [Point, Point] {
@@ -163,7 +170,6 @@ export function lineAtPen(plan: Plan, points: Point[], pen: Point, direction: Sp
     let at = raw;
     let snapped: SnapKind | null = null;
     let guide: number | undefined;
-    let name: string | undefined;
     if (snap) {
       const crossed = crossesAt(raw);
       const key = direction + ' ' + gap + ' ' + crossed.map(idOf).join(',');
@@ -179,17 +185,16 @@ export function lineAtPen(plan: Plan, points: Point[], pen: Point, direction: Sp
         at = alongOf(direction, near.line.a);
         snapped = near.snapped;
         guide = near.guide;
-        name = snapName({kind: near.snapped, where: near.where});
       }
     }
     const crossed = crossesAt(at);
     // A line that crosses no panel shows across the picture when none is selected, and the lift refuses it.
     if (everyone && crossed.length === 0) {
-      return {direction, at: axisOf(direction, at, gap).along, spans: [[0, across]], snapped, known: true, guide, name};
+      return {direction, at: axisOf(direction, at, gap).along, spans: [[0, across]], snapped, known: true, guide};
     }
     const shown = crossed.length > 0 ? crossed : panels;
     const spans = shown.map((p): [number, number] => (direction === 'sideBySide' ? [p.bounds.top, p.bounds.bottom] : [p.bounds.left, p.bounds.right]));
-    return {direction, at: axisOf(direction, at, gap).along, spans, snapped, known: true, guide, name};
+    return {direction, at: axisOf(direction, at, gap).along, spans, snapped, known: true, guide};
   } catch (e) {
     if (e instanceof OnCells) {
       return unknown;
@@ -208,33 +213,90 @@ export function penShown(line: PenLine, page: Size): PenShown {
   const segments = penLineSegments(line);
   // From the first stretch to the last: the column shows the middle of the whole line.
   const ends: [Point, Point] = [segments[0][0], segments[segments.length - 1][1]];
-  const numbers: PenNumbers = {direction: line.direction, ends, degrees: 0, name: line.name ?? null};
-  return {segments, black: line.snapped !== null, guide: line.guide === undefined ? null : guideLine(line.direction, line.guide, page), numbers};
+  const numbers: PenNumbers = {direction: line.direction, ends, point: 'middle'};
+  // A line that snapped rings the marks of the place it took.
+  const rings = line.snapped === null || !line.marks ? [] : line.marks.filter(m => Math.abs((line.direction === 'sideBySide' ? m.at.x : m.at.y) - line.at) < 1).map(m => m.at);
+  return {segments, black: line.snapped !== null, guide: line.guide === undefined ? null : guideLine(line.direction, line.guide, page), numbers, ...(line.marks ? {marks: line.marks, rings} : {})};
+}
+
+/**
+ * Where the selected point of a line lies, such as "1553 px" (TASK-0205): the x of an upright line and the y of a level one,
+ * of an end or of the middle of the line. The row "Selected" and the label beside the pen both say this.
+ */
+export function pointText({direction, ends}: {direction: SplitDirection; ends: [Point, Point]}, point: LineGrip): string {
+  const along = direction === 'sideBySide' ? 'x' : 'y';
+  return positionLabel(point === 'middle' ? (ends[0][along] + ends[1][along]) / 2 : heldNumbers({direction, ends})[point]);
+}
+
+/** What the label beside the pen says about a line (TASK-0204): its ends on the page, its angle, and which end is meant. */
+export type LabelledLine = {direction: SplitDirection; ends: [Point, Point]; degrees: number; grip: LineGrip};
+
+/**
+ * The words of the label: where the point that is dragged or selected lies, as the row "Selected" says it, and the angle. The
+ * black point and the line say whether it is an x or a y.
+ */
+export function labelText({direction, ends, degrees, grip}: LabelledLine): string {
+  return `${pointText({direction, ends}, grip)}   ${angleLabel(degrees)}`;
+}
+
+/** The label's height, and about the width of one character and the room beside the words, in screen units. */
+export const LABEL_HEIGHT = 34;
+const CHARACTER_WIDTH = 0.56 * TEXT_SIZE;
+const LABEL_PAD = 8;
+/** How far the label stands above or below the pen, and beside the line, in screen units: clear of a grip. */
+const LABEL_LIFT = 24;
+const LABEL_GAP = 10;
+
+/**
+ * Where the label stands on the picture, all in screen units: left of the line and a little above the pen; without room
+ * there, right of the line or below the pen. It stays on the picture and never covers `anchor`, the point under the pen:
+ * it is above or below it, or, for a level line, above or below the line.
+ */
+export function labelPlace(text: string, direction: SplitDirection, line: [Point, Point], anchor: Point, picture: Size): {left: number; top: number; width: number; height: number} {
+  const width = Math.ceil(text.length * CHARACTER_WIDTH) + 2 * LABEL_PAD;
+  const height = LABEL_HEIGHT;
+  const clamp = (v: number, most: number) => Math.max(0, Math.min(most, v));
+  const [a, b] = line;
+  if (direction === 'sideBySide') {
+    const above = anchor.y - LABEL_LIFT - height;
+    const top = above >= 0 ? above : anchor.y + LABEL_LIFT;
+    // Where the line lies beside the label, however it leans.
+    const xs = [top, top + height].map(y => (b.y === a.y ? a.x : a.x + ((b.x - a.x) * (Math.max(Math.min(a.y, b.y), Math.min(Math.max(a.y, b.y), y)) - a.y)) / (b.y - a.y)));
+    const left = Math.min(...xs) - LABEL_GAP - width;
+    const right = Math.max(...xs) + LABEL_GAP;
+    return {left: left >= 0 ? left : clamp(right, picture.width - width), top: clamp(top, picture.height - height), width, height};
+  }
+  const before = anchor.x - LABEL_LIFT - width;
+  const left = clamp(before >= 0 ? before : anchor.x + LABEL_LIFT, picture.width - width);
+  const ys = [left, left + width].map(x => (b.x === a.x ? a.y : a.y + ((b.y - a.y) * (Math.max(Math.min(a.x, b.x), Math.min(Math.max(a.x, b.x), x)) - a.x)) / (b.x - a.x)));
+  const above = Math.min(...ys) - LABEL_GAP - height;
+  return {left, top: above >= 0 ? above : clamp(Math.max(...ys) + LABEL_GAP, picture.height - height), width, height};
 }
 
 /** Where Snap may put a held line (`heldSnapTargets`); `angles` are the slants an end grip may take beside the round ones. */
-export type HeldTargets = ((next: PageLine) => SnapTarget[]) & {angles?: () => number[]; slanted?: (grip: LineGrip, next: PageLine) => SlantSnap | null};
+export type HeldTargets = ((next: PageLine) => SnapTarget[]) & {angles?: () => number[]; slanted?: (grip: LineGrip, next: PageLine) => SlantSnap | null; marks?: (grip: LineGrip | null) => Mark[]};
 
 /**
  * Where a held line shows while one of its grips is dragged to `to`: `moveGrip`, and with Snap on an end grip turned to the
  * nearest of Snap's angles (`snapGripAngle`), as the release plans it unless the line is refused there. With Snap on, the
  * middle grip shows the line on the target Snap puts it on, when `targets` (`heldSnapTargets`) gives one, and `guide` says
  * what it lines up with; without `targets` it shows where the pen is. A slanted line, and an end grip, snap to a slanted
- * gap beside or to a corner (TASK-0148), and `across` is then the thin line. `name` is the place or angle it snapped to.
+ * gap beside or to a corner (TASK-0148), and `across` is then the thin line.
  */
-export function gripAtPen(held: HeldLine, grip: LineGrip, to: Point, snap: boolean, targets: HeldTargets | null = null): {line: PageLine; degrees: number | null; snapped: SnapKind | null; guide?: number; across?: [Point, Point]; name?: string} {
+export function gripAtPen(held: HeldLine, grip: LineGrip, to: Point, snap: boolean, targets: HeldTargets | null = null): {line: PageLine; degrees: number | null; snapped: SnapKind | null; guide?: number; across?: [Point, Point]; ring?: Point[]} {
   const next = moveGrip(held, grip, to);
-  const slanted = snap ? targets?.slanted?.(grip, next) : null;
-  if (slanted) {
-    return {line: slanted.line, degrees: null, snapped: slanted.snapped, across: slanted.guide, name: snapName({kind: slanted.snapped, where: slanted.where})};
-  }
   const straight = next.direction === 'sideBySide' ? next.a.x === next.b.x : next.a.y === next.b.y;
+  // A straight line moved whole takes the straight places alone, as the release does.
+  const slanted = snap && !(grip === 'middle' && straight && targets) ? targets?.slanted?.(grip, next) : null;
+  if (slanted) {
+    return {line: slanted.line, degrees: null, snapped: slanted.snapped, across: slanted.guide, ring: slanted.ring};
+  }
   if (snap && grip === 'middle' && straight && targets) {
     const near = snapLine(next, targets(next));
-    return near && !near.refused ? {line: near.line, degrees: null, snapped: near.snapped, guide: near.guide, name: snapName({kind: near.snapped, where: near.where})} : {line: next, degrees: null, snapped: null};
+    return near && !near.refused ? {line: near.line, degrees: null, snapped: near.snapped, guide: near.guide, ring: [near.line.a, near.line.b]} : {line: next, degrees: null, snapped: null};
   }
   const turned = snap && grip !== 'middle' ? snapGripAngle(held, grip, next, targets?.angles?.()) : null;
-  return turned ? {line: turned.line, degrees: turned.degrees, snapped: null, name: turned.same ? SAME_ANGLE_NAME : turned.degrees + '°'} : {line: next, degrees: null, snapped: null};
+  return turned ? {line: turned.line, degrees: turned.degrees, snapped: null} : {line: next, degrees: null, snapped: null};
 }
 
 /** True when two pen lines would lie the same on a screen that shows `scale` screen units for each page pixel. */

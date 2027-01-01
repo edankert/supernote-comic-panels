@@ -5,79 +5,111 @@
  */
 import type {Rect, Size} from './geometry';
 
-export type LayoutId =
-  | 'one'
-  | 'rows2'
-  | 'rows3'
-  | 'rows4'
-  | 'cols2'
-  | 'grid2x2'
-  | 'grid2x3'
-  | 'grid3x3'
-  | 'grid2x4'
-  | 'wideTop'
-  | 'wideBottom'
-  | 'tallLeft';
+/** A layout's name in the plan and in the device log: its set and its picture, such as "up:AB/AC". */
+export type LayoutId = string;
 
 /** A panel's place on the layout's grid: its first row and column, and how many rows and columns it spans. */
 type Cell = {row: number; col: number; rows: number; cols: number};
 
-export type Layout = {id: LayoutId; label: string; rows: number; cols: number; cells: Cell[]};
+/** The sections of the Layout page, in their order: by number of rows, then panels over more than one row. */
+export const LAYOUT_SECTIONS = ['1 row', '2 rows', '3 rows', '4 rows', 'Tall and large'] as const;
+export type LayoutSection = (typeof LAYOUT_SECTIONS)[number];
 
-const full = (rows: number, cols: number): Cell[] => {
-  const cells: Cell[] = [];
-  for (let row = 0; row < rows; row++) {
-    for (let col = 0; col < cols; col++) {
-      cells.push({row, col, rows: 1, cols: 1});
-    }
-  }
-  return cells;
-};
+export type Layout = {id: LayoutId; label: string; section: LayoutSection; rows: number; cols: number; cells: Cell[]};
 
-export const LAYOUTS: Layout[] = [
-  {id: 'one', label: 'One panel', rows: 1, cols: 1, cells: full(1, 1)},
-  {id: 'rows2', label: '2 rows', rows: 2, cols: 1, cells: full(2, 1)},
-  {id: 'rows3', label: '3 rows', rows: 3, cols: 1, cells: full(3, 1)},
-  {id: 'rows4', label: '4 rows', rows: 4, cols: 1, cells: full(4, 1)},
-  {id: 'cols2', label: '2 columns', rows: 1, cols: 2, cells: full(1, 2)},
-  {id: 'grid2x2', label: '2 x 2', rows: 2, cols: 2, cells: full(2, 2)},
-  {id: 'grid2x3', label: '2 columns x 3 rows', rows: 3, cols: 2, cells: full(3, 2)},
-  {id: 'grid3x3', label: '3 x 3', rows: 3, cols: 3, cells: full(3, 3)},
-  {id: 'grid2x4', label: '2 columns x 4 rows', rows: 4, cols: 2, cells: full(4, 2)},
-  {
-    id: 'wideTop',
-    label: 'Wide on top, two below',
-    rows: 2,
-    cols: 2,
-    cells: [
-      {row: 0, col: 0, rows: 1, cols: 2},
-      {row: 1, col: 0, rows: 1, cols: 1},
-      {row: 1, col: 1, rows: 1, cols: 1},
-    ],
-  },
-  {
-    id: 'wideBottom',
-    label: 'Two above, wide at the bottom',
-    rows: 2,
-    cols: 2,
-    cells: [
-      {row: 0, col: 0, rows: 1, cols: 1},
-      {row: 0, col: 1, rows: 1, cols: 1},
-      {row: 1, col: 0, rows: 1, cols: 2},
-    ],
-  },
-  {
-    id: 'tallLeft',
-    label: 'Tall on the left, two at the right',
-    rows: 2,
-    cols: 2,
-    cells: [
-      {row: 0, col: 0, rows: 2, cols: 1},
-      {row: 0, col: 1, rows: 1, cols: 1},
-      {row: 1, col: 1, rows: 1, cols: 1},
-    ],
-  },
+/**
+ * A layout from its picture: one word for each row of the grid, split by "/", and one letter for each panel. "AB/AC" is a
+ * tall panel on the left with two beside it. The cells are in the order of the letters.
+ */
+function drawn(set: 'up' | 'wide', picture: string, section: LayoutSection, label: string): Layout {
+  const lines = picture.split('/');
+  const cells = [...new Set(lines.join(''))].sort().map(letter => {
+    const rows = lines.flatMap((line, row) => (line.includes(letter) ? [row] : []));
+    const line = lines[rows[0]];
+    const col = line.indexOf(letter);
+    return {row: rows[0], col, rows: rows.length, cols: line.lastIndexOf(letter) - col + 1};
+  });
+  return {id: `${set}:${picture}`, label, section, rows: lines.length, cols: lines[0].length, cells};
+}
+
+const ORDINALS = ['first', 'second', 'third', 'fourth'];
+const listed = (items: (string | number)[]) => (items.length < 2 ? items.join('') : items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1]);
+
+/**
+ * A layout of rows of panels side by side. A row of the picture that is written twice is one row twice as high. Its name for
+ * a screen reader says the panels in each row, from the top, and then what is uneven: the widths within a row, and a row
+ * that is higher.
+ */
+function inRows(set: 'up' | 'wide', picture: string): Layout {
+  const lines = picture.split('/');
+  const rows = lines.filter((line, i) => line !== lines[i - 1]);
+  const widths = rows.map(line => [...new Set(line)].map(letter => line.split(letter).length - 1));
+  const counts = widths.map(w => w.length);
+  const section = LAYOUT_SECTIONS[rows.length - 1];
+  const uneven = widths.filter(w => w.some(x => x !== w[0])).map(listed);
+  const high = rows.flatMap((line, i) => (lines.indexOf(line) < lines.lastIndexOf(line) ? [`the ${ORDINALS[i]} row twice as high`] : []));
+  const label = [`${section}: ${listed(counts)} panels`, ...(uneven.length ? ['widths ' + uneven.join(', then ')] : []), ...high].join(', ');
+  return drawn(set, picture, section, label);
+}
+
+const tallAndLarge = (set: 'up' | 'wide', list: [string, string][]) => list.map(([label, picture]) => drawn(set, picture, 'Tall and large', label));
+
+/**
+ * The layouts of a note held upright (TASK-0214), in the order of the page. None of them is a plain grid, which Grid makes.
+ */
+export const UPRIGHT_LAYOUTS: Layout[] = [
+  ...[
+    // 2 rows
+    'AA/BC', 'AB/CC', 'AAA/AAA/BCD', 'ABC/DDD/DDD', 'AAABBB/CCDDEE', 'AABBCC/DDDEEE',
+    // 3 rows
+    'AA/BC/DD', 'AA/BC/DE', 'AB/CC/DE', 'AB/CD/EE', 'AAAAAA/BBBCCC/DDEEFF', 'AABBCC/DDDEEE/FFFFFF', 'AAA/BCD/EFG', 'ABC/DDD/EFG', 'ABC/DEF/GGG', 'AAABBB/CCDDEE/FFFGGG', 'AABBCC/DDDEEE/FFGGHH', 'AAB/CDD/EEF',
+    // 4 rows
+    'AA/BC/DE/FG', 'AB/CC/DE/FG', 'AB/CD/EE/FG', 'AB/CD/EF/GG', 'AA/BC/DD/EF', 'AB/CC/DE/FF', 'AA/BC/DE/FF', 'AB/CC/DD/EF', 'AAAAAA/BBBCCC/DDEEFF/GGGHHH', 'AAABBB/CCDDEE/FFFGGG/HHIIJJ', 'AABBCC/DDDEEE/FFGGHH/IIIJJJ', 'AAB/CDD/EEF/GHH',
+  ].map(picture => inRows('up', picture)),
+  ...tallAndLarge('up', [
+    ['Tall left and two', 'AB/AC'],
+    ['Two and tall right', 'AB/CB'],
+    ['Tall left and three', 'AB/AC/AD'],
+    ['Three and tall right', 'AB/CB/DB'],
+    ['Large at the top left and five around it', 'AAB/AAC/DEF'],
+    ['Large at the bottom right and five around it', 'ABC/DFF/EFF'],
+    ['Large on top, then two rows of two', 'AA/AA/BC/DE'],
+    ['Two rows of two, then large', 'AB/CD/EE/EE'],
+    ['Two, then large, then two', 'AB/CC/CC/DE'],
+    ['Tall at the top left and bottom right, two beside each', 'AB/AC/DE/FE'],
+    ['Tall left and four', 'AB/AC/AD/AE'],
+    ['Four and tall right', 'AB/CB/DB/EB'],
+  ]),
 ];
+
+/** The layouts of a landscape note, a page wider than high. */
+export const LANDSCAPE_LAYOUTS: Layout[] = [
+  ...[
+    // 1 row
+    'AAB', 'ABB', 'AABC', 'ABBC', 'ABCC', 'AABCC',
+    // 2 rows
+    'AA/BC', 'AB/CC', 'AAA/BCD', 'ABC/DDD', 'AAABBB/CCDDEE', 'AABBCC/DDDEEE', 'AAAA/BCDE', 'ABCD/EEEE', 'AAAABBBBCCCC/DDDEEEFFFGGG', 'AAABBBCCCDDD/EEEEFFFFGGGG', 'AAB/CDD', 'AABC/DEFF',
+    // 3 rows
+    'AAAAAA/BBBCCC/DDEEFF', 'AAA/BCD/EFG', 'ABC/DDD/EFG', 'ABC/DEF/GGG', 'AAABBB/CCDDEE/FFFGGG', 'AABBCC/DDDEEE/FFGGHH',
+  ].map(picture => inRows('wide', picture)),
+  ...tallAndLarge('wide', [
+    ['Tall left and two', 'AB/AC'],
+    ['Two and tall right', 'AB/CB'],
+    ['Tall left and two by two', 'ABC/ADE'],
+    ['Two by two and tall right', 'ABC/DEC'],
+    ['Tall in the middle, two on each side', 'ABC/DBE'],
+    ['Two in the middle, a tall one on each side', 'ABC/ADC'],
+    ['Two tall and two', 'ABC/ABD'],
+    ['Two and two tall', 'ABC/DBC'],
+    ['Large left and three', 'AAB/AAC/AAD'],
+    ['Three and large right', 'ABB/CBB/DBB'],
+    ['Large at the top left and five around it', 'AAB/AAC/DEF'],
+    ['Large at the bottom right and five around it', 'ABC/DFF/EFF'],
+  ]),
+];
+
+/** Every layout of both sets, where the planner finds one by its name. */
+export const LAYOUTS: Layout[] = [...UPRIGHT_LAYOUTS, ...LANDSCAPE_LAYOUTS];
 
 /** The four margins of the empty page, in page pixels: the space between each edge of the page and the new panels. */
 export type Margins = {top: number; left: number; bottom: number; right: number};
@@ -170,14 +202,6 @@ export function gridPanels(panel: Rect, across: number, down: number, gap: numbe
     }
   }
   return placeCells(panel, rows, cols, cells, gap);
-}
-
-/** A small page for the picture of a layout on the screen. */
-export const PREVIEW_SIZE: Size = {width: 66, height: 90};
-
-/** The panels of a layout on the small page, for the picture next to its name. */
-export function layoutPreview(id: LayoutId): Rect[] {
-  return layoutPanels(PREVIEW_SIZE, sameMargins(4), 4, id);
 }
 
 /** The four border lines of a panel as point pairs: top, right, bottom, left, each meeting the next at a corner. */

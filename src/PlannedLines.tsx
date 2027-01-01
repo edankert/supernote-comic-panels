@@ -3,8 +3,7 @@
  * light grey), white marks in white, lines
  * of this plugin that a change takes away hidden under white, and a label with the number to clear on each panel that has
  * a clear planned. A level or upright line is a plain view as large as the part of the page it covers; a slanted line (a
- * slanted cut) is a thin view turned to its slant. It also draws the page's edge, on every page, and on a page with no panels a
- * dashed rectangle at the margins. It has no device calls.
+ * slanted cut) is a thin view turned to its slant. It also draws the page's edge and its margins, on every page. It has no device calls.
  * @format
  */
 
@@ -12,6 +11,7 @@ import React from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import {WHITE_EDGE_PX, WHITE_MARK_PAD_PX, lineBox, spanOf, type OwnLine, type PlannedLine} from './edits';
 import type {Point, Rect, Size} from './geometry';
+import type {Margins} from './layouts';
 import {LINE, TEXT_SIZE} from './Look';
 import {PEN_COLOUR_ON_SCREEN, clearCountLabel} from './plan';
 
@@ -248,7 +248,7 @@ export function PlannedLinesView({
   );
 }
 
-/** The width of the page outline and of the dashed rectangle of the empty page, in screen units. */
+/** The width of the page outline, in screen units. */
 export const EMPTY_PAGE_FRAME_WIDTH = LINE;
 
 /**
@@ -259,25 +259,42 @@ export function PageEdgeView({page, scale}: {page: Size; scale: number}): React.
   return <View testID="page-outline" pointerEvents="none" style={[styles.corner, styles.frame, {width: page.width * scale, height: page.height * scale}]} />;
 }
 
+/** A dot of a margin line and the room from one to the next, in screen units. */
+export const MARGIN_DOT = {size: 2, step: 7};
+
 /**
- * A page with no panels: a dashed black frame at the four margins (`area`, from `emptyPageArea`), where a tap selects the
- * page as one panel. It is only on the screen; Draw puts nothing of it on the note. A dashed border needs the same width
- * on all four sides on Android.
+ * The four margins of the page as dotted lines (TASK-0204), each from one side of the page to the other; on a page with no
+ * panels they show the area that a tap selects. Drawn under the borders, on the screen only; Draw puts nothing of it on the
+ * note. Dots are small views, since Android draws a dotted border only with the same width on all four sides. Drawn again
+ * only when a margin or the scale changes.
  */
-export function EmptyAreaView({area, scale}: {area: Rect; scale: number}): React.JSX.Element {
-  return (
-    <View
-      testID="empty-page-area"
-      pointerEvents="none"
-      style={[
-        styles.at,
-        styles.frame,
-        styles.dashed,
-        {left: area.left * scale, top: area.top * scale, width: (area.right - area.left) * scale, height: (area.bottom - area.top) * scale},
-      ]}
-    />
-  );
-}
+export const MarginLines = React.memo(
+  function Lines({margin, page, scale}: {margin: Margins; page: Size; scale: number}): React.JSX.Element {
+    const [width, height] = [page.width * scale, page.height * scale];
+    const {size, step} = MARGIN_DOT;
+    const start = 0;
+    const line = (side: keyof Margins, level: boolean, at: number) => {
+      const across = Math.round(at * scale) - size / 2;
+      const count = Math.ceil((level ? width : height) / step);
+      return (
+        <View key={side} testID={'margin-' + side} pointerEvents="none" style={[styles.at, {left: level ? start : across, top: level ? across : start, width: level ? width : size, height: level ? size : height}]}>
+          {Array.from({length: count}, (_x, i) => (
+            <View key={i} style={[styles.at, styles.dot, {left: level ? i * step : start, top: level ? start : i * step, width: size, height: size}]} />
+          ))}
+        </View>
+      );
+    };
+    return (
+      <>
+        {line('top', true, margin.top)}
+        {line('bottom', true, page.height - margin.bottom)}
+        {line('left', false, margin.left)}
+        {line('right', false, page.width - margin.right)}
+      </>
+    );
+  },
+  (a, b) => a.scale === b.scale && a.page.width === b.page.width && a.page.height === b.page.height && (['top', 'left', 'bottom', 'right'] as const).every(k => a.margin[k] === b.margin[k]),
+);
 
 /** The kept outlines: thin, grey, short dashes, in screen units. */
 export const KEPT_DASH = {length: 6, gap: 6, width: LINE, colour: '#808080'};
@@ -351,7 +368,7 @@ const styles = StyleSheet.create({
   corner: {position: 'absolute', left: 0, top: 0},
   white: {backgroundColor: '#ffffff'},
   frame: {borderWidth: EMPTY_PAGE_FRAME_WIDTH, borderColor: '#000000'},
-  dashed: {borderStyle: 'dashed'},
+  dot: {backgroundColor: '#000000'},
   kept: {borderWidth: LINE, borderColor: KEPT_DASH.colour, borderStyle: 'dashed'},
   keptDash: {backgroundColor: KEPT_DASH.colour},
   label: {width: LABEL.width, height: LABEL.height, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center'},

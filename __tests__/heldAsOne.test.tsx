@@ -181,7 +181,7 @@ describe.each(CASES)('a %s cut over two panels, %s', (d, _name, made) => {
     const after = wholeLine(moved.plan, tap(moved.plan, d, at[0] + 80, ALONG[d][0])!.ref, [])!;
     expect(after.pieces).toHaveLength(2);
     expect(Math.abs(heldNumbers(after).degrees - heldNumbers(line).degrees)).toBeLessThan(1);
-    const stepped = must(changeLine(turned.plan, {line: line.ref, together: [], nudge: 'angle', by: -1}));
+    const stepped = must(changeLine(turned.plan, {line: line.ref, together: [], nudge: 'to', by: -1}));
     expect(wholeLine(stepped.plan, stepped.line, [])!.pieces).toHaveLength(2);
   });
 

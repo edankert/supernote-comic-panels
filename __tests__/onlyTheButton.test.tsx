@@ -6,6 +6,7 @@
  */
 import {untilDue, watchTimers} from '../testing/untilDue';
 import type {ReadElement} from '../src/panels';
+import {fieldNamed, fieldValue, openField} from '../testing/fields';
 
 let mockPress: ((e: {id: number}) => void) | null = null;
 jest.mock('sn-plugin-lib', () => ({
@@ -27,7 +28,7 @@ const mockNote = {
   /** When set, the settings file is read only after this. */
   lateSettings: null as Promise<void> | null,
   /** What the read of the page's items for "Update this page" answers. */
-  facts: null as {items: unknown[]; keyWords: number; templateName: null} | null,
+  facts: null as {items: unknown[]; noteRefusal: string | null} | null,
   /** True when the Background Layer of the page is hidden. */
   hidden: false,
 };
@@ -87,24 +88,23 @@ const press = async (label: string) => {
   act(() => found.props.onPress());
   await settle();
 };
-const field = (name: string) => all(p => p.accessibilityLabel === name && !!p.onChangeText)[0];
+const field = (name: string) => fieldNamed(tree.root, name)!;
 const type = async (name: string, text: string) => {
-  act(() => field(name).props.onFocus());
-  act(() => field(name).props.onChangeText(text));
-  act(() => field(name).props.onSubmitEditing());
+  const box = openField(tree.root, name);
+  act(() => box.props.onChangeText(text));
+  act(() => box.props.onSubmitEditing());
   await settle();
 };
 const textsIn = (n: import('react-test-renderer').ReactTestInstance) => n.findAll(t => (t.type as unknown) === 'Text').map(t => [t.props.children].flat().join('')).join(' ');
 const cell = (id: string) => textsIn(all(p => p.testID === id)[0]);
 const texts = () => textsIn(tree.root);
-const rows = (id: string) => textsIn(all(p => p.testID === id)[0]);
 const selected = (label: string) => button(label).props.accessibilityState?.selected === true;
 const newWidth = () => all(p => p.name === plan.ROW_NAMES.width + ', new pages' && p.choices !== undefined)[0].props.value;
 const chooseNewWidth = async (size: number | string) => {
   act(() => all(p => p.name === plan.ROW_NAMES.width + ', new pages' && p.choices !== undefined)[0].props.onChange(size));
   await settle();
 };
-const margins = (suffix = '') => ['Top', 'Left', 'Bottom', 'Right'].map(s => field(s + ' margin' + suffix).props.value);
+const margins = (suffix = '') => ['Top', 'Left', 'Bottom', 'Right'].map(s => fieldValue(tree.root, s + ' margin' + suffix));
 const gaps = () => [cell('this-gap-sideBySide'), cell('this-gap-stacked')];
 const buttonOn = () => button('Use for new pages') !== undefined;
 const newLayer = () => (selected('Layer, new pages') ? 'Layer' : 'Template');
@@ -127,6 +127,11 @@ const run = async (file: {[k: string]: unknown} = {}) => {
   await settle();
 };
 beforeAll(() => jest.spyOn(console, 'log').mockImplementation(() => {}));
+// The first load of the plugin's modules is turned into JavaScript here, which takes seconds on a cold cache and a busy
+// Mac. Without this the first test paid for it and went over jest's 5 s, and the test after it failed in its wake.
+beforeAll(() => {
+  require('../App');
+}, 30_000);
 beforeEach(() => Object.assign(mockNote, {elements: [], held: null, lateLines: null, lateSettings: null, facts: null, hidden: false}));
 afterEach(() => act(() => tree.unmount()));
 
@@ -165,7 +170,7 @@ const chooseWidth = async (size: number) => {
   await settle();
 };
 /** The column "New pages": margins, gaps, width, colour and "Layer" or "Template". */
-const newPages = () => [...margins(', new pages'), field('Horizontal gap, new pages').props.value, field('Vertical gap, new pages').props.value, newWidth(), plan.BORDER_COLOURS.find(c => selected(c.label + ', new pages'))!.label, newLayer()];
+const newPages = () => [...margins(', new pages'), fieldValue(tree.root, 'Vertical gap, new pages'), fieldValue(tree.root, 'Horizontal gap, new pages'), newWidth(), plan.BORDER_COLOURS.find(c => selected(c.label + ', new pages'))!.label, newLayer()];
 /** The column "This page". */
 const thisPage = () => [...margins(), ...gaps(), cell('this-width'), cell('this-colour'), cell('this-drawAs')];
 const AT_START = () => ['50 px', '50 px', '50 px', '50 px', '50 px', '50 px', plan.BORDER_WIDTHS[0].size, plan.BORDER_COLOURS[0].label, 'Template'];
@@ -173,8 +178,8 @@ const SHOWN_AT_START = () => [...fifty, '50 px', '50 px', plan.BORDER_WIDTHS[0].
 const SHOWN_PICKED = () => ['70 px', '50 px', '50 px', '50 px', '22 px', '33 px', plan.BORDER_WIDTHS[2].label, plan.BORDER_COLOURS[2].label, 'Layer'];
 /** Every value of this page changed: on the working page, and the top margin on Page set-up. */
 const pickAll = async () => {
-  await type('Horizontal gap', '22');
-  await type('Vertical gap', '33');
+  await type('Vertical gap', '22');
+  await type('Horizontal gap', '33');
   await chooseWidth(plan.BORDER_WIDTHS[2].size);
   await press(plan.BORDER_COLOURS[2].label);
   await press('Layer');
@@ -210,7 +215,7 @@ it('the button copies the whole left column, also a value the page cannot show t
   mockNote.elements = panels([FOUR[0]]);
   await open();
   await press('Page set-up');
-  await type('Horizontal gap, new pages', '22');
+  await type('Vertical gap, new pages', '22');
   expect(gaps()).toEqual(['50 px', '50 px']);
   await press('Use for new pages');
   expect(saved().gaps).toEqual({sideBySide: 50, stacked: 50});
@@ -224,7 +229,7 @@ it('a pick for this page stays over other pages of the plugin and an Undo back t
   await pickAll();
   await press('Back');
   await press('Layout');
-  act(() => all(p => p.name === require('../src/layouts').LAYOUTS[1].label && !!p.onPress)[0].props.onPress());
+  act(() => all(p => p.accessibilityLabel === require('../src/layouts').UPRIGHT_LAYOUTS[1].label && !!p.onPress)[0].props.onPress());
   await settle();
   await press('Undo');
   await press('Page set-up');
@@ -265,8 +270,8 @@ it('a pick under "New pages" counts for an empty page, unless that value was set
   await chooseNewWidth(plan.BORDER_WIDTHS[1].size);
   await type('Top margin, new pages', '90');
   await type('Left margin, new pages', '90');
-  await type('Vertical gap, new pages', '33');
-  await type('Vertical gap, new pages', '34');
+  await type('Horizontal gap, new pages', '33');
+  await type('Horizontal gap, new pages', '34');
   expect(cell('this-width')).toBe(plan.BORDER_WIDTHS[2].label);
   expect(margins()).toEqual(['70 px', '90 px', '50 px', '50 px']);
   expect(gaps()).toEqual(['50 px', '34 px']);
@@ -293,33 +298,25 @@ it.each([1024, 994, 749])('in a window %i wide the button on the line shows only
   expect(textsIn(all(p => p.testID === 'table-head')[0])).toBe('This page New pages');
 });
 
-it('the row Page stands on Page set-up while "Template" is chosen, and no page opens from it', async () => {
+it('Page set-up has no row Page, and no row "Template" on a page whose background can be changed (TASK-0209)', async () => {
   await run();
+  mockNote.facts = {items: [], noteRefusal: null};
   await open();
   await press('Page set-up');
-  const row = () => all(p => p.name === 'Page' && p.choices !== undefined)[0];
-  expect(row().props.value).toBe('update');
-  expect(all(p => p.accessibilityLabel === 'Save as template')).toHaveLength(0);
-  expect(texts()).toContain(require('../src/template').TEMPLATE_ROW_DESCRIPTIONS.page);
+  expect(cell('this-drawAs')).toBe('Template');
+  expect(all(p => p.name === 'Page')).toHaveLength(0);
+  expect(all(p => p.testID === 'template-rows')).toHaveLength(0);
   expect(all(p => p.testID === 'template-summary')).toHaveLength(0);
-  act(() => row().props.onChange('add'));
-  await settle();
-  await press('Back');
-  await press('Page set-up');
-  expect(row().props.value).toBe('add');
-  await press('Layer, new pages');
-  expect([cell('this-drawAs'), row() === undefined]).toEqual(['Layer', true]);
 });
 
-it('where "Update this page" is refused, Page set-up says why and shows "No change"', async () => {
+it('where the background cannot be changed, the row "Draw panels in" says why while "Template" is chosen (TASK-0212)', async () => {
   await run();
-  mockNote.facts = {items: [{type: 501, numInPage: 1, layerNum: 0}], keyWords: 0, templateName: null};
+  mockNote.facts = {items: [], noteRefusal: 'page 1 has no field BGLAYER'};
   await open();
-  await press('Page set-up');
-  const row = all(p => p.name === 'Page' && p.choices !== undefined)[0];
-  expect(row.props.choices.find((c: {value: string}) => c.value === row.props.value).label).toBe('No change');
-  expect(texts()).toContain('it has a quote or digest text');
-  expect(rows('template-rows')).toContain(require('../src/template').LINES_ONLY_MESSAGE);
+  const {NOTE_REFUSAL_ROW} = require('../src/template');
+  expect(texts()).toContain(NOTE_REFUSAL_ROW);
+  await press('Layer');
+  expect(texts()).not.toContain(NOTE_REFUSAL_ROW);
 });
 
 it('the colour squares on Page set-up have their own colours', async () => {
@@ -338,8 +335,8 @@ it('the colour squares on Page set-up have their own colours', async () => {
 /** Picks the second layout of the list, which plans a change. */
 const planLayout = async () => {
   await press('Layout');
-  const {LAYOUTS} = require('../src/layouts');
-  act(() => all(p => p.name === LAYOUTS[1].label && !!p.onPress)[0].props.onPress());
+  const {UPRIGHT_LAYOUTS} = require('../src/layouts');
+  act(() => all(p => p.accessibilityLabel === UPRIGHT_LAYOUTS[1].label && !!p.onPress)[0].props.onPress());
   await settle();
 };
 
@@ -349,8 +346,8 @@ it('on a page with panels, a value the page does not show keeps what it opened w
   await open();
   await press('Page set-up');
   const before = thisPage();
-  await type('Horizontal gap, new pages', '22');
-  await type('Vertical gap, new pages', '23');
+  await type('Vertical gap, new pages', '22');
+  await type('Horizontal gap, new pages', '23');
   expect(thisPage()).toEqual(before);
   await press('Back');
   await planLayout();
@@ -365,7 +362,7 @@ it('"Use for new pages" takes a margin that was typed and not yet confirmed whil
   await planLayout();
   await press('Page set-up');
   await type('Left margin', '60');
-  act(() => field('Top margin').props.onFocus());
+  openField(tree.root, 'Top margin');
   act(() => field('Top margin').props.onChangeText('70'));
   await press('Use for new pages');
   expect(margins()).toEqual(['70 px', '60 px', '50 px', '50 px']);
@@ -404,26 +401,25 @@ it('after Start again the button keeps a shown "8 px", and "New pages" gets the 
   expect(saved().width).toEqual(nearestWidth(8).size);
 });
 
-it('with a hidden Background Layer the row Page says why there is "No change"', async () => {
+it('with a hidden Background Layer Page set-up says nothing of a refusal (TASK-0197)', async () => {
   mockNote.hidden = true;
-  mockNote.facts = {items: [], keyWords: 0, templateName: null};
+  mockNote.facts = {items: [], noteRefusal: null};
   await run();
   await open();
   await press('Page set-up');
-  expect(texts()).toContain('No change');
-  expect(textsIn(all(p => p.testID === 'template-rows')[0])).toContain(require('../src/template').HIDDEN_TEMPLATE_REFUSAL);
+  expect(all(p => p.testID === 'template-rows')).toHaveLength(0);
+  expect(texts()).not.toContain('cannot change');
 });
 
-it('Page set-up has nothing at its foot; a line stands above "Panel layers" (TASK-0170)', async () => {
+it('Page set-up says nothing of "Template" at its foot; a line stands above "Reset to defaults" (TASK-0170, TASK-0212)', async () => {
   await run({drawAs: 'template'});
   await open();
   await press('Page set-up');
   expect(all(p => p.testID === 'template-notes')).toHaveLength(0);
-  // The last text of the page belongs to the row Page: what it says of its two choices.
-  const {TEMPLATE_ROW_DESCRIPTIONS, CANNOT_UNDO_MESSAGE} = require('../src/template');
-  expect(rows('template-rows')).toContain(TEMPLATE_ROW_DESCRIPTIONS.page);
+  const {CANNOT_UNDO_MESSAGE} = require('../src/template');
+  expect(all(p => p.testID === 'template-rows')).toHaveLength(0);
   expect(texts()).not.toContain(CANNOT_UNDO_MESSAGE);
-  const box = all(p => p.testID === 'page-set-up-rows' && p.style !== undefined)[0];
+  const box = all(p => p.testID === 'reset-row' && p.style !== undefined)[0];
   const {LINE, BLACK} = require('../src/Look');
   expect(Object.assign({}, ...[box.props.style].flat())).toMatchObject({borderTopWidth: LINE, borderTopColor: BLACK});
 });
@@ -436,10 +432,9 @@ it('the band is one line high on the pages that open from the working page, and 
   expect(heights()).toEqual([bandHeight(2)]);
   await press('Page set-up');
   expect(heights()).toEqual([bandHeight(1)]);
-  act(() => all(p => p.name === plan.PANEL_LAYERS_ROW && !!p.onPress)[0].props.onPress());
-  await settle();
-  expect(heights()).toEqual([bandHeight(1)]);
   await press('Back');
+  await press(plan.PANEL_LAYERS_ROW);
+  expect(heights()).toEqual([bandHeight(1)]);
   await press('Back');
   await press('Layout');
   expect(heights()).toEqual([bandHeight(1)]);
@@ -455,4 +450,84 @@ it('the band of the Clear page is one line high (TASK-0170)', async () => {
   });
   const band = tree.root.findAll(n => n.props.testID === 'status-band' && typeof n.type === 'string')[0];
   expect(Object.assign({}, ...[band.props.style].flat().filter(Boolean)).minHeight).toBe(bandHeight(1));
+});
+
+const tickRow = async (name: string) => {
+  act(() => all(p => p.name === name && !!p.onPress)[0].props.onPress());
+  await settle();
+};
+
+// ---- TASK-0212: the arrow "←", "Reset to defaults" and the two rows that moved to the working page. -----------------
+
+const arrowBack = () => button('Use for this page') !== undefined;
+const resetOn = () => button('Reset to defaults').props.disabled === false;
+
+it('"←" gives this page every value of "New pages", writes nothing to the settings file, and is grey when both are the same (TASK-0212)', async () => {
+  await run();
+  await open();
+  await press('Page set-up');
+  expect(arrowBack()).toBe(false);
+  await press('Back');
+  await pickAll();
+  const file = mockNote.settings;
+  expect(arrowBack()).toBe(true);
+  await press('Use for this page');
+  expect(thisPage()).toEqual(SHOWN_AT_START());
+  expect(newPages()).toEqual(AT_START());
+  expect([mockNote.settings === file, arrowBack()]).toEqual([true, false]);
+});
+
+it('"←" leaves planned panels and the margins they lie inside, and says so (TASK-0212)', async () => {
+  await run();
+  await open();
+  await press('Page set-up');
+  await type('Top margin', '70');
+  await press('Back');
+  await press('Layout');
+  act(() => all(p => p.accessibilityLabel === require('../src/layouts').UPRIGHT_LAYOUTS[1].label && !!p.onPress)[0].props.onPress());
+  await settle();
+  const planned = () => all(p => p.testID === 'planned-black').length;
+  const before = planned();
+  await press('Vertical gap +');
+  await press('Page set-up');
+  await press('Use for this page');
+  expect(margins()[0]).toBe('70 px');
+  expect(gaps()).toEqual(['50 px', '50 px']);
+  expect(texts()).toContain(plan.MARGINS_STAY_MESSAGE);
+  await press('Back');
+  expect(planned()).toBe(before);
+});
+
+it('"Reset to defaults" sets "New pages" to the start values, leaves Snap and a page with panels alone, and is then grey (TASK-0212)', async () => {
+  await run({snap: false});
+  mockNote.elements = panels(FOUR);
+  await open();
+  await press('Page set-up');
+  const before = thisPage();
+  expect(resetOn()).toBe(true);
+  await press('Reset to defaults');
+  const {DEFAULT_MARGINS, DEFAULT_GAPS} = require('../src/layouts');
+  const {DEFAULT_BORDER_WIDTH} = plan;
+  expect(saved()).toMatchObject({margins: DEFAULT_MARGINS, gaps: DEFAULT_GAPS, width: DEFAULT_BORDER_WIDTH.size, snap: false});
+  expect(thisPage()).toEqual(before);
+  expect(resetOn()).toBe(false);
+});
+
+it('the row "Panel layers" names the one ticked layer or their number, and "Backup" without a backup is grey and says "None yet" (TASK-0212)', async () => {
+  await run();
+  mockNote.elements = panels(FOUR);
+  await open();
+  const row = (name: string) => textsIn(button(name));
+  expect(row(plan.PANEL_LAYERS_ROW)).toContain('2 layers');
+  expect(row('Backup')).toContain('None yet');
+  expect(button('Backup').props.disabled).toBe(true);
+  // With one layer ticked the row names it.
+  await press(plan.PANEL_LAYERS_ROW);
+  await tickRow('Background Layer');
+  await press('Back');
+  expect(row(plan.PANEL_LAYERS_ROW)).toContain('Panels');
+  // Ticks are remembered while the plugin runs; the test leaves them as it found them.
+  await press(plan.PANEL_LAYERS_ROW);
+  await tickRow('Background Layer');
+  await press('Back');
 });

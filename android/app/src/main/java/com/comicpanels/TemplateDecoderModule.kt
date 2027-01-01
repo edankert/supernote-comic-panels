@@ -56,99 +56,109 @@ class TemplateDecoderModule(context: ReactApplicationContext) : ReactContextBase
     }
   }
 
-  /**
-   * Compares two page pictures (PageCompare) and resolves { missing, extra, count, left, top, right, bottom, ms }.
-   * "areas" are segments [x1, y1, x2, y2, half width] in which the new picture may have more ink; "leftOutPath" is '' or a
-   * picture whose ink may be missing from the new one. `templatePath` ("" for none) and `whites` allow a soft edge of the old
-   * template to be missing beside a white line. Rejects when a page picture or "leftOutPath" cannot be read or their sizes differ; a
-   * template picture like that is left out, and "templateUnused" says why ("" when it was used or none was given).
-   */
-  @ReactMethod
-  fun comparePages(oldPath: String, newPath: String, areas: ReadableArray, leftOutPath: String, hidden: ReadableArray, templatePath: String, whites: ReadableArray, promise: Promise) {
-    Thread {
-      try {
-        val started = System.nanoTime()
-        val exempt = numbers(areas, 5)
-        val pairs = numbers(hidden, 10)
-        val edges = numbers(whites, 5)
-        val old = inkOfPage(oldPath)
-        val new = inkOfPage(newPath)
-        val leftOut = if (leftOutPath.isEmpty()) null else inkOfPage(leftOutPath)
-        require(old.first == new.first && old.second == new.second && (leftOut == null || (leftOut.first == old.first && leftOut.second == old.second))) { "the pictures differ in size" }
-        val template = if (templatePath.isEmpty()) null else PageCompare.templateInk(old.first, old.second) { inkOfPage(templatePath) }
-        val result = PageCompare.compare(old.third, new.third, old.first, old.second, exempt, leftOut?.third, pairs, template?.ink, edges)
-        promise.resolve(
-          Arguments.createMap().apply {
-            putInt("missing", result.missing)
-            putInt("extra", result.extra)
-            putInt("count", result.count)
-            putInt("left", result.left)
-            putInt("top", result.top)
-            putInt("right", result.right)
-            putInt("bottom", result.bottom)
-            putDouble("ms", (System.nanoTime() - started) / 1_000_000.0)
-            putInt("oldInk", result.oldInk)
-            putInt("newInk", result.newInk)
-            putInt("allowedMissing", result.allowedMissing)
-            putInt("allowedExtra", result.allowedExtra)
-            putString("templateUnused", template?.unused ?: "")
-          },
-        )
-      } catch (t: Throwable) {
-        promise.reject("E_COMPARE_PAGES", t.message ?: t.toString(), t)
-      }
-    }.start()
-  }
-
   private fun numbers(rows: ReadableArray, count: Int): List<DoubleArray> =
     (0 until rows.size()).map { i ->
       val row = rows.getArray(i)!!
       DoubleArray(count) { row.getDouble(it) }
     }
 
-  /** How much ink a picture has, and along each segment the share that has ink (`PageCompare.inkAlong`). */
+  private fun areas(rows: ReadableArray): List<PicturePaint.Area> =
+    numbers(rows, 4).map { PicturePaint.Area(it[0], it[1], it[2], it[3]) }
+
+  private fun points(row: ReadableArray, from: Int): DoubleArray = DoubleArray(row.size() - from) { row.getDouble(from + it) }
+
+  /**
+   * Writes the picture of the page with the user's drawing only (TASK-0199): the picture at `pagePath` less what
+   * `DrawingPicture.subtract` takes out, with the background picture at `backPath` (none when empty) and the areas of
+   * `erase`, rows of x, y, x, y, ....
+   */
   @ReactMethod
-  fun inkAlong(path: String, segments: ReadableArray, promise: Promise) {
+  fun drawingPicture(pagePath: String, backPath: String, outPath: String, erase: ReadableArray, keep: ReadableArray, promise: Promise) {
     Thread {
       try {
-        val page = inkOfPage(path)
-        val found = PageCompare.inkAlong(page.third, page.first, page.second, numbers(segments, 4))
-        promise.resolve(
-          Arguments.createMap().apply {
-            putInt("ink", found.ink)
-            putArray("along", Arguments.createArray().apply { found.shares.forEach { pushDouble(it) } })
-          },
-        )
+        fun read(path: String): Pair<IntArray, Pair<Int, Int>> {
+          val options = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inPremultiplied = false
+          }
+          val bitmap = BitmapFactory.decodeFile(path, options) ?: throw IllegalStateException("BitmapFactory could not decode " + path)
+          try {
+            val pixels = IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) }
+            return Pair(pixels, Pair(bitmap.width, bitmap.height))
+          } finally {
+            bitmap.recycle()
+          }
+        }
+        val (page, size) = read(pagePath)
+        var back: IntArray? = null
+        if (backPath.isNotEmpty()) {
+          val (pixels, backSize) = read(backPath)
+          require(backSize == size) { "the background picture is " + backSize.first + " x " + backSize.second }
+          back = pixels
+        }
+        fun polygons(rows: ReadableArray) = (0 until rows.size()).map { points(rows.getArray(it)!!, 0) }
+        val out = DrawingPicture.subtract(page, back, size.first, size.second, polygons(erase), polygons(keep))
+        val picture = Bitmap.createBitmap(size.first, size.second, Bitmap.Config.ARGB_8888)
+        try {
+          picture.setPixels(out, 0, size.first, 0, 0, size.first, size.second)
+          File(outPath).outputStream().use { if (!picture.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IllegalStateException("the PNG was not written") }
+        } finally {
+          picture.recycle()
+        }
+        promise.resolve(true)
       } catch (t: Throwable) {
-        promise.reject("E_INK_ALONG", t.message ?: t.toString(), t)
+        promise.reject("E_DRAWING_PICTURE", t.message ?: t.toString(), t)
       }
     }.start()
   }
 
-  /** Width, height and the ink of a picture (one byte per pixel, its shade as PageCompare says), decoded a band at a time. */
-  private fun inkOfPage(path: String): Triple<Int, Int, ByteArray> {
-    val options = BitmapFactory.Options().apply {
-      inPreferredConfig = Bitmap.Config.ARGB_8888
-      inPremultiplied = false
-    }
-    val bitmap = BitmapFactory.decodeFile(path, options) ?: throw IllegalStateException("BitmapFactory could not decode " + path)
-    try {
-      val width = bitmap.width
-      val height = bitmap.height
-      val band = 64
-      val pixels = IntArray(width * band)
-      val ink = ByteArray(width * height)
-      var y0 = 0
-      while (y0 < height) {
-        val n = minOf(band, height - y0)
-        bitmap.getPixels(pixels, 0, width, 0, y0, width, n)
-        PageCompare.inkRows(pixels, width, y0, n, ink)
-        y0 += n
+  /**
+   * Writes the panel picture (TASK-0197) as a PNG of width x height with a see-through ground, painted by
+   * `PicturePaint.paint`. `fills` holds rows of grey, x, y, x, y, ...; `keep` and `not` rows of left, top, right, bottom;
+   * `erase` rows of x, y, x, y, .... `oldPath` is the old picture whose ink is partly kept, or an empty text.
+   */
+  @ReactMethod
+  fun panelPicture(path: String, width: Int, height: Int, oldPath: String, keep: ReadableArray, not: ReadableArray, erase: ReadableArray, fills: ReadableArray, promise: Promise) {
+    Thread {
+      try {
+        var old: IntArray? = null
+        if (oldPath.isNotEmpty()) {
+          val options = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inPremultiplied = false
+          }
+          val bitmap = BitmapFactory.decodeFile(oldPath, options) ?: throw IllegalStateException("BitmapFactory could not decode " + oldPath)
+          try {
+            require(bitmap.width == width && bitmap.height == height) { "the old picture is " + bitmap.width + " x " + bitmap.height }
+            old = IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
+          } finally {
+            bitmap.recycle()
+          }
+        }
+        val pixels = PicturePaint.paint(
+          width,
+          height,
+          old,
+          areas(keep),
+          areas(not),
+          (0 until erase.size()).map { points(erase.getArray(it)!!, 0) },
+          (0 until fills.size()).map { i ->
+            val row = fills.getArray(i)!!
+            PicturePaint.Fill(points(row, 1), row.getInt(0))
+          },
+        )
+        val picture = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        try {
+          picture.setPixels(pixels, 0, width, 0, 0, width, height)
+          File(path).outputStream().use { if (!picture.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IllegalStateException("the PNG was not written") }
+        } finally {
+          picture.recycle()
+        }
+        promise.resolve(true)
+      } catch (t: Throwable) {
+        promise.reject("E_PANEL_PICTURE", t.message ?: t.toString(), t)
       }
-      return Triple(width, height, ink)
-    } finally {
-      bitmap.recycle()
-    }
+    }.start()
   }
 
   private fun decode(path: String, cell: Int) = run {
@@ -167,6 +177,9 @@ class TemplateDecoderModule(context: ReactApplicationContext) : ReactContextBase
       val band = 64
       val pixels = IntArray(width * band)
       var wallMs = -1.0
+      // The pixels of exactly the two greys (TASK-0201), at one cell per pixel and only when there are some.
+      var dark: ByteArray? = null
+      var light: ByteArray? = null
       val bytes: ByteArray
       if (cell == 1) {
         bytes = ByteArray(InkCells.byteCount(width, height, cell))
@@ -175,6 +188,10 @@ class TemplateDecoderModule(context: ReactApplicationContext) : ReactContextBase
           val n = minOf(band, height - y0)
           bitmap.getPixels(pixels, 0, width, 0, y0, width, n)
           InkCells.packRows(pixels, width, y0, n, cell, bytes)
+          val d = dark ?: ByteArray(bytes.size)
+          if (InkCells.packGrey(pixels, width, y0, n, InkCells.DARK_GREY, d)) dark = d
+          val l = light ?: ByteArray(bytes.size)
+          if (InkCells.packGrey(pixels, width, y0, n, InkCells.LIGHT_GREY, l)) light = l
           y0 += n
         }
       } else {
@@ -200,6 +217,8 @@ class TemplateDecoderModule(context: ReactApplicationContext) : ReactContextBase
         putString("bits", Base64.encodeToString(bytes, Base64.NO_WRAP))
         putDouble("ms", (System.nanoTime() - started) / 1_000_000.0)
         if (wallMs >= 0) putDouble("wallMs", wallMs)
+        dark?.let { putString("dark", Base64.encodeToString(it, Base64.NO_WRAP)) }
+        light?.let { putString("light", Base64.encodeToString(it, Base64.NO_WRAP)) }
       }
     } finally {
       bitmap.recycle()

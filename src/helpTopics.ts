@@ -8,12 +8,12 @@
 import type {Point, Rect} from './geometry';
 import type {HelpFigure, HelpLine, HelpPicture, HelpTopic} from './HelpPage';
 import {BLACK, MARGIN} from './Look';
-import {ACROSS_CHOICES, ADD_LINE_LABELS, DRAW_BUTTON_LABEL, GRID_ROW_NAMES, NEW_LAYER_LABEL, PAGE_SETUP_ROW, THIS_PAGE_COLUMN, NEW_PAGES_COLUMN, PANEL_LAYERS_ROW, ROW_NAMES, SELECTION_BUTTONS, SNAP_LABEL, TOOL_LABELS, DELETE_WORD, NEW_TILE, PANELS_ROW, RENAME_WORD, TEMPLATES_ROW, TEMPLATES_TITLE} from './plan';
-import {GAP_ROW_NAME} from './GapsRow';
+import {ACROSS_CHOICES, ADD_LINE_LABELS, DRAW_BUTTON_LABEL, GAP_NAMES, SECTION_NAMES, GRID_ROW_NAMES, NEW_LAYER_LABEL, PAGE_SETUP_ROW, THIS_PAGE_COLUMN, NEW_PAGES_COLUMN, PANEL_LAYERS_ROW, ROW_NAMES, ANGLE_NAME, SELECTED_NAME, SELECTION_BUTTONS, SNAP_LABEL, TOOL_LABELS, DELETE_WORD, NEW_TILE, PANELS_ROW, RENAME_WORD, TEMPLATES_ROW, TEMPLATES_TITLE} from './plan';
+import {BACKUP_ROW} from './backup';
 import {SETTING_NAMES} from './MainLayout';
 import {TEMPLATE_LABEL} from './panels';
 import {TEMPLATE_WALL_MIN_THICKNESS_PX} from './pixels';
-import {DRAW_AS_CHOICES, PAGE_CHOICES} from './template';
+import {DRAW_AS_CHOICES} from './template';
 import {TOOL_GROUPS, TOOL_NAMES, TOOL_SIZE} from './ToolBar';
 import type {ToolName} from './toolIcons';
 import {GREY_AREA, picturesFor} from './toolPictures';
@@ -57,10 +57,15 @@ const LEFT: Rect = {...BOTH, right: 94};
 const RIGHT: Rect = {...BOTH, left: 106};
 const picture = (lines: HelpLine[], greys: Rect[] = []): HelpPicture => ({...WIDE, lines, greys: greys.map(grey)});
 
-/** A round grip, drawn as eight short lines. */
-const grip = (p: Point): HelpLine[] => outline('ink', ...Array.from({length: 8}, (_x, i) => at(p.x + 5 * Math.cos((i * Math.PI) / 4), p.y + 5 * Math.sin((i * Math.PI) / 4))));
-/** A selected line from `a` to `b`: dashed, with a grip in the middle and one at each end. */
-const selected = (a: Point, b: Point): HelpLine[] => [line(a, b, 'lasso'), ...[a, at((a.x + b.x) / 2, (a.y + b.y) / 2), b].flatMap(grip)];
+/** A round point of a line, drawn as eight short lines. */
+const grip = (p: Point, radius: number): HelpLine[] => outline('ink', ...Array.from({length: 8}, (_x, i) => at(p.x + radius * Math.cos((i * Math.PI) / 4), p.y + radius * Math.sin((i * Math.PI) / 4))));
+/** A selected line from `a` to `b`: dashed, with a point at each end and the larger, selected one in the middle. */
+const selected = (a: Point, b: Point): HelpLine[] => [line(a, b, 'lasso'), ...grip(a, 4), ...grip(at((a.x + b.x) / 2, (a.y + b.y) / 2), 7), ...grip(b, 4)];
+/** The dotted lines at the page margins, from one page side to the other. */
+const margins = (): HelpLine[] => [
+  ...[AREA.top, AREA.bottom].map(y => line(at(PAGE.left, y), at(PAGE.right, y), 'lasso')),
+  ...[AREA.left, AREA.right].map(x => line(at(x, PAGE.top), at(x, PAGE.bottom), 'lasso')),
+];
 
 const PAGE: Rect = {left: 2, top: 2, right: 148, bottom: 194};
 const AREA: Rect = {left: 14, top: 14, right: 136, bottom: 182};
@@ -72,7 +77,6 @@ const scribble = SCRIBBLE.slice(1).map((p, i) => line(SCRIBBLE[i], p, 'ink'));
 
 const TEMPLATE = DRAW_AS_CHOICES.find(c => c.value === 'template')!.label;
 const LINES = DRAW_AS_CHOICES.find(c => c.value === 'lines')!.label;
-const UPDATE = PAGE_CHOICES.find(c => c.value === 'update')!.label;
 const REMOVE_TOO = ACROSS_CHOICES.find(c => c.value === 'remove')!.label;
 const {selectAll, deselectAll, merge, borderOff, clear, undo, redo} = SELECTION_BUTTONS;
 
@@ -87,14 +91,14 @@ function makeTopics(windowWidth: number): HelpTopic[] {
     {
       name: 'Start a Page',
       figures: [
-        {picture: pagePicture(box(AREA, 'lasso'), [AREA]), text: 'A page with no panels'},
+        {picture: pagePicture(margins(), [AREA]), text: 'A page with no panels'},
         {picture: pagePicture([...box({...AREA, bottom: 92}), ...box({...AREA, top: 104, right: 69}), ...box({...AREA, top: 104, left: 81})]), text: 'The same page after two lines'},
       ],
       steps: [
-        'A page with no panels opens with one panel selected: the area inside the margins.',
+        'A page with no panels opens with one panel selected: the area inside the dotted margin lines.',
         `Cut it with "${ADD_LINE_LABELS.stacked}" or "${ADD_LINE_LABELS.sideBySide}", or with "${TOOL_LABELS.grid}" and its "${GRID_ROW_NAMES.across}" and "${GRID_ROW_NAMES.down}".`,
         `Or tap "${TOOL_LABELS.layout}" and pick the panels of a whole page. It replaces every panel the page has.`,
-        `"${PAGE_SETUP_ROW}" shows "${THIS_PAGE_COLUMN}" beside "${NEW_PAGES_COLUMN}". The arrow button copies left to right.`,
+        `"${PAGE_SETUP_ROW}" shows "${THIS_PAGE_COLUMN}" beside "${NEW_PAGES_COLUMN}". The arrows → and ← copy all values across.`,
         `"${TOOL_LABELS.start}" plans to take away every line and white mark this plugin drew on the page.`,
       ],
     },
@@ -106,9 +110,9 @@ function makeTopics(windowWidth: number): HelpTopic[] {
       ],
       steps: [
         `Tap "${ADD_LINE_LABELS.stacked}" or "${ADD_LINE_LABELS.sideBySide}". The button turns black.`,
-        'Put the pen on the picture and move it. Lift it where the grey dashed line should stay.',
+        'Move the pen over the picture; its place shows beside it. Lift where the line should stay.',
         'It cuts the selected panels it crosses, or every panel it crosses when none is selected.',
-        `With "${SNAP_LABEL}" on, a line near a gap, a fraction or an outer border snaps there.`,
+        `With "${SNAP_LABEL}" on, a line near a gap, a fraction or an outer border snaps to its mark.`,
         'A snapped line turns solid black. A thin line across the page shows what it lines up with.',
       ],
     },
@@ -126,11 +130,11 @@ function makeTopics(windowWidth: number): HelpTopic[] {
         },
       ],
       steps: [
-        'Tap a line to select it. It turns dashed and gets round grips.',
-        'Drag a middle grip to move a line. An outer border comes off at the page edge, and drags back.',
+        'Tap a line to select it. It gets three round points; the large black one is selected.',
+        'Drag the middle point to move a line. An outer border comes off at the page edge, and drags back.',
         'Lines that line up move as one: those in selected panels you tap, else all of them.',
-        'Drag an end grip to slant it. A slanted line snaps to gaps and corners beside it.',
-        'For small steps, tap − and +. Those of X or Y move the whole line.',
+        'Tap or drag an end to select it. A dragged end snaps to gaps, corners and round angles.',
+        `"${SELECTED_NAME}": − and + move the point by 1 px. "${ANGLE_NAME}": to whole degrees.`,
       ],
     },
     {
@@ -154,11 +158,11 @@ function makeTopics(windowWidth: number): HelpTopic[] {
         {picture: picture([...box({...LEFT, right: 84}), ...box({...RIGHT, left: 116})]), text: 'A wide gap'},
       ],
       steps: [
-        `With panels selected, "${SETTING_NAMES.width}" and "${SETTING_NAMES.colour}" change the borders of those panels.`,
-        'With a line selected, they change the two borders beside its gap.',
-        'With nothing selected, they change every planned line.',
-        `"${GAP_ROW_NAME}" sets the space between panels, left to right, then top down. Tap a number to type.`,
-        `What you pick is for this page. The arrow button on ${PAGE_SETUP_ROW} keeps it.`,
+        `With panels selected, "${SETTING_NAMES.width}", "${SETTING_NAMES.colour}" and "${SECTION_NAMES.gaps}" change those panels' borders.`,
+        'With a line selected, they change its borders; with nothing selected, every planned line.',
+        `Under "${SECTION_NAMES.gaps}", "${GAP_NAMES.stacked}" is between panels on top of each other, "${GAP_NAMES.sideBySide}" between neighbouring panels.`,
+        'Tap a number to type it.',
+        `What you pick is for this page. The arrow → on ${PAGE_SETUP_ROW} keeps it.`,
       ],
     },
     {
@@ -178,7 +182,7 @@ function makeTopics(windowWidth: number): HelpTopic[] {
     {
       name: 'Panel Layers and Draw on Layer',
       steps: [
-        `Tap "${PAGE_SETUP_ROW}", then "${PANEL_LAYERS_ROW}". Tick the layers whose lines are borders of panels.`,
+        `Tap "${PANEL_LAYERS_ROW}", under the picture. Tick the layers whose lines are borders of panels.`,
         `"${TEMPLATE_LABEL}" is the template of the page. When you hide it, it starts unticked.`,
         `Lines under ${TEMPLATE_WALL_MIN_THICKNESS_PX} px are no borders. A layer with your straight border lines starts ticked.`,
         `"${ROW_NAMES.layer}" picks the layer for new lines. It is grey when the choice changes nothing.`,
@@ -190,7 +194,7 @@ function makeTopics(windowWidth: number): HelpTopic[] {
       steps: [
         `Everything you do is only a plan. The note changes when you tap "${DRAW_BUTTON_LABEL}".`,
         `"${undo}" in the toolbar takes back the last thing you planned, and "${redo}" brings it back.`,
-        `The plugin closes after every "${DRAW_BUTTON_LABEL}". A dialog tells you when "${DRAW_BUTTON_LABEL}" did not finish, or its lines are off.`,
+        `The plugin closes after every "${DRAW_BUTTON_LABEL}". A dialog tells you when "${DRAW_BUTTON_LABEL}" did not finish.`,
         'Tap undo once for new lines, once more for old ones, and once for a moved layer.',
         'A black triangle with an exclamation mark warns what Draw will do that you may not expect.',
       ],
@@ -199,10 +203,10 @@ function makeTopics(windowWidth: number): HelpTopic[] {
       name: `${LINES} or ${TEMPLATE}`,
       steps: [
         `"${PANELS_ROW}", the first row under the picture, chooses "${LINES}" or "${TEMPLATE}" for this page.`,
-        `With "${LINES}", "${DRAW_BUTTON_LABEL}" puts the panel lines on the layer under "${ROW_NAMES.layer}".`,
-        `With "${TEMPLATE}", panels, your straight lines too, become a page's background the eraser leaves alone.`,
-        `With "${UPDATE}", on ${PAGE_SETUP_ROW}, "${DRAW_BUTTON_LABEL}" may replace the page. Undo cannot take it back.`,
-        `After "${DRAW_BUTTON_LABEL}" as "${TEMPLATE}", a panel without a border is worked out again and may differ.`,
+        `With "${LINES}", "${DRAW_BUTTON_LABEL}" puts lines on "${ROW_NAMES.layer}" and offers a white template.`,
+        `With "${TEMPLATE}", the panels replace the page's background. The eraser leaves it alone.`,
+        `"${DRAW_BUTTON_LABEL}" as "${TEMPLATE}" changes this page. Undo cannot take it back; "${BACKUP_ROW}" keeps the old note.`,
+        `A panel without a border keeps its shape after "${DRAW_BUTTON_LABEL}", with "${LINES}" and with "${TEMPLATE}".`,
       ],
     },
     {
@@ -212,13 +216,13 @@ function makeTopics(windowWidth: number): HelpTopic[] {
         'It fills gaps and margin with white and moves that layer to the top.',
         `A layer with your drawing gets no white and stays put. "${ROW_NAMES.layer}" says which.`,
         `With "${LINES}", no white goes inside a panel. The band names old borders that stay.`,
-        `With "${TEMPLATE}", "${DRAW_BUTTON_LABEL}" moves the panel layer under your drawing.`,
+        `With "${TEMPLATE}", no line goes on a layer, and your drawing stays.`,
       ],
     },
     {
       name: TEMPLATES_TITLE,
       steps: [
-        `Tap "${TEMPLATES_ROW}", under "${PANELS_ROW}", to see the templates you saved.`,
+        `Tap "${TEMPLATES_ROW}", under the picture, to see the templates you saved.`,
         `Tap "${NEW_TILE}" to save this page. Type a name and tick what goes into the picture.`,
         'The picture holds the planned lines too. Saving draws nothing on this page.',
         'Tap a saved template to add a page with it after this one. Undo cannot remove it.',

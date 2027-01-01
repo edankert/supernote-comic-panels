@@ -1,5 +1,6 @@
 package com.comicpanels
 
+import android.system.Os
 import android.util.Base64
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -9,9 +10,9 @@ import java.io.File
 import java.io.RandomAccessFile
 
 /**
- * A part of a file, and a new file written whole (TASK-0151): the plugin reads the saved note and writes sticker files,
- * and the plugin library has no call for either. Each runs off the JS thread. The name is this plugin's own, because all
- * plugins share one process.
+ * What the plugin does with a note file itself, since the plugin library has no call for it: reading a part of it, backing
+ * it up, and adding to its end (TASK-0194; the rules are in NoteAppend). Each runs off the JS thread. The name is this
+ * plugin's own, because all plugins share one process.
  */
 class FileBytesModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
 
@@ -26,6 +27,8 @@ class FileBytesModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
       }
     }.start()
   }
+
+  private fun bytesOf(base64: String): ByteArray = Base64.decode(base64, Base64.DEFAULT)
 
   @ReactMethod
   fun fileSize(path: String, promise: Promise) = inThread(promise) {
@@ -45,13 +48,41 @@ class FileBytesModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
     Base64.encodeToString(bytes, Base64.NO_WRAP)
   }
 
-  /** Writes a whole new file. Rejects when it exists. Resolves the number of bytes. */
+  /** Writes a whole file in place of the one there, for the plugin's own picture. */
   @ReactMethod
-  fun writeNewFile(path: String, data: String, promise: Promise) = inThread(promise) {
-    val file = File(path)
-    require(!file.exists()) { "the file exists: " + path }
-    val bytes = Base64.decode(data, Base64.DEFAULT)
-    file.writeBytes(bytes)
-    bytes.size.toDouble()
+  fun writeBytes(path: String, data: String, promise: Promise) = inThread(promise) {
+    File(path).writeBytes(bytesOf(data))
+    true
+  }
+
+  /** The number of a file on the disk, which the MD5 of a page's template ends in. */
+  @ReactMethod
+  fun inode(path: String, promise: Promise) = inThread(promise) { Os.stat(path).st_ino.toDouble() }
+
+  /**
+   * NoteAppend.copy from one file to another, and, when `info` is not empty, that text in a .json file beside the copy.
+   * False when nothing was copied.
+   */
+  @ReactMethod
+  fun copyNote(from: String, to: String, replace: Boolean, info: String, promise: Promise) = inThread(promise) {
+    val dest = File(to)
+    val copied = NoteAppend.copy(File(from), dest, replace)
+    if (copied && info.isNotEmpty()) {
+      val beside = File(dest.parentFile, dest.nameWithoutExtension + ".json")
+      // The text of the backup before is gone first: it must never stand beside this one.
+      beside.delete()
+      NoteAppend.writeWhole(beside, info)
+    }
+    copied
+  }
+
+  @ReactMethod
+  fun appendToNote(path: String, length: Double, end: String, data: String, promise: Promise) = inThread(promise) {
+    NoteAppend.append(File(path), length.toLong(), bytesOf(end), bytesOf(data))
+  }
+
+  @ReactMethod
+  fun cutNote(path: String, length: Double, end: String, start: String, added: Double, size: Double, promise: Promise) = inThread(promise) {
+    NoteAppend.cut(File(path), length.toLong(), bytesOf(end), bytesOf(start), added.toLong(), size.toLong())
   }
 }

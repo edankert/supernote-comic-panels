@@ -398,6 +398,51 @@ export function spotRect(walls: CellGrid, ctx: PlanContext, page: Size, margin: 
   return largest(walls, ctx, found, panels, area, gaps, long, p);
 }
 
+/**
+ * The largest rectangle in the area, round the point, that no box reaches into by more than EDGE_PX, its left and right
+ * sides on a side of a box or of the area. At least MIN_PANEL_PX wide and high, null when there is none. Of two as large,
+ * the one further left, then the narrower. Exported for `__tests__/largestFree.test.ts`.
+ */
+export function largestFree(boxes: Rect[], area: Rect, p: Point): Rect | null {
+  const xs = [...new Set([area.left, area.right, ...boxes.flatMap(b => [b.left, b.right])])].filter(x => x >= area.left && x <= area.right).sort((a, b) => a - b);
+  const byLeft = [...boxes].sort((a, b) => a.left - b.left);
+  let best: Rect | null = null;
+  let size = 0;
+  for (const left of xs) {
+    if (!(left < p.x)) {
+      break;
+    }
+    // The boxes that reach past this left side, in the order a growing rectangle meets them: each is read once for it.
+    const near = byLeft.filter(b => b.right > left + EDGE_PX);
+    let {top, bottom} = area;
+    let k = 0;
+    for (const right of xs) {
+      if (!(right > p.x && right - left >= MIN_PANEL_PX)) {
+        continue;
+      }
+      for (; k < near.length && !(near[k].left >= right - EDGE_PX); k++) {
+        const box = near[k];
+        if (box.bottom <= p.y) {
+          top = Math.max(top, box.bottom);
+        } else if (box.top >= p.y) {
+          bottom = Math.min(bottom, box.top);
+        } else {
+          top = bottom = p.y;
+        }
+      }
+      // A wider rectangle only meets more of them, so none from here on is high enough.
+      if (!(bottom - top >= MIN_PANEL_PX)) {
+        break;
+      }
+      if ((right - left) * (bottom - top) > size) {
+        best = {left, top, right, bottom};
+        size = (right - left) * (bottom - top);
+      }
+    }
+  }
+  return best;
+}
+
 /** The largest rectangle round the point that keeps away from these obstacles (`spotRect`). */
 function largest(walls: CellGrid, ctx: PlanContext, found: Obstacle[], panels: Obstacle[], area: Rect, gaps: Gaps, long: number, p: Point): Rect | 'slanted' | null {
   if (found.some(({inner: b}) => b && p.x > b.left - gaps.sideBySide && p.x < b.right + gaps.sideBySide && p.y > b.top - gaps.stacked && p.y < b.bottom + gaps.stacked)) {
@@ -407,30 +452,7 @@ function largest(walls: CellGrid, ctx: PlanContext, found: Obstacle[], panels: O
     const [x, y] = o.gap ? [gaps.sideBySide, gaps.stacked] : [0, 0];
     return {...o, box: {left: o.box.left - x, top: o.box.top - y, right: o.box.right + x, bottom: o.box.bottom + y}};
   });
-  const xs = [...new Set([area.left, area.right, ...obstacles.flatMap(o => [o.box.left, o.box.right])])].filter(x => x >= area.left && x <= area.right).sort((a, b) => a - b);
-  let best: Rect | null = null;
-  let size = 0;
-  for (const left of xs.filter(x => x < p.x)) {
-    for (const right of xs.filter(x => x > p.x && x - left >= MIN_PANEL_PX)) {
-      let {top, bottom} = area;
-      for (const {box} of obstacles) {
-        if (box.left >= right - EDGE_PX || box.right <= left + EDGE_PX) {
-          continue;
-        }
-        if (box.bottom <= p.y) {
-          top = Math.max(top, box.bottom);
-        } else if (box.top >= p.y) {
-          bottom = Math.min(bottom, box.top);
-        } else {
-          top = bottom = p.y;
-        }
-      }
-      if (bottom - top >= MIN_PANEL_PX && (right - left) * (bottom - top) > size) {
-        best = {left, top, right, bottom};
-        size = (right - left) * (bottom - top);
-      }
-    }
-  }
+  const best = largestFree(obstacles.map(o => o.box), area, p);
   if (!best) {
     // Between a slanted border and the box round its panel no rectangle is found: that place is refused too.
     const cell = cellOf(walls, p);

@@ -1,3 +1,4 @@
+import '../testing/plainGrids';
 import {
   moveLabel,
   ACROSS_DEFAULT,
@@ -445,7 +446,8 @@ describe('a line snaps and shows its position (TASK-0038)', () => {
     expect(lineSnappedLine('middle', null)).toBe('The line is in the middle.');
     expect(lineSnappedLine('third', null)).toBe('The line is at one third.');
     expect(lineSnappedLine('two-thirds', null)).toBe('The line is at two thirds.');
-    expect(lineSnappedLine('gap', null)).toBe('The line is in line with the gap beside it.');
+    expect(lineSnappedLine('gap', null)).toBe('The line is in line with another gap.');
+    expect(lineSnappedLine('corner', null)).toBe('One end is in line with a gap or a corner.');
     expect(lineSnappedLine('border', null)).toBe('The line is in line with the outer border of another panel.');
     expect(lineSnappedLine(null, null)).toBe('');
   });
@@ -465,7 +467,7 @@ describe('Remove and a new border style (TASK-0039, TASK-0040)', () => {
   it('the sentences of Remove and Border style', () => {
     expect(SELECT_PANEL_FIRST_MESSAGE).toBe('Select a panel on the main page first.');
     expect(SHARED_SIDE_STAYS_MESSAGE).toBe('One side is also the border of the panel next to it, so it stays. Merge the two panels to remove it.');
-    expect(NOT_FOUR_REMOVE_MESSAGE).toBe('This panel does not have four straight sides, so only the lines Comic Panels drew can be taken off it.');
+    expect(NOT_FOUR_REMOVE_MESSAGE).toBe('The border of this panel is not straight, so it cannot be taken off.');
     expect(NOTHING_DRAWN_MESSAGE).toBe('Comic Panels has drawn nothing on the ticked layers, so there is nothing to take away.');
     expect(TEMPLATE_PANELS_STAY_MESSAGE).toBe("The template's panels stay. Select them and choose Border off to cover their borders in white.");
     expect(SHARED_SIDE_STYLE_MESSAGE).toBe('One side is shared with the panel next to it, so it changes for both.');

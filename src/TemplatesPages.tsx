@@ -9,8 +9,12 @@
  */
 
 import React, {useEffect, useRef, useState} from 'react';
-import {Image, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View} from 'react-native';
-import {BAR_HEIGHT, BLACK, GREY, LINE, MARGIN, OFF_OPACITY, SENTENCE_SIZE, StatusBand, TEXT_SIZE, TickBox, TitleBar, WHITE} from './Look';
+import {Image, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
+import {MORE_BELOW_HEIGHT} from './geometry';
+import {KeyboardRoom} from './KeyboardRoom';
+import {ListWindow} from './ListWindow';
+import {BAR_HEIGHT, BLACK, GREY, LINE, MARGIN, OFF_OPACITY, SENTENCE_SIZE, StatusBand, TEXT_SIZE, TickBox, TitleBar, WHITE, bandHeight} from './Look';
+import {isSideways} from './MainLayout';
 import {
   ADDING_PAGE_MESSAGE,
   ADD_PAGE_FAILED_MESSAGE,
@@ -55,6 +59,7 @@ import {
   tickedTemplatesMessage,
 } from './plan';
 import {nothingTicked, newTemplateName, startSaveTicks, typedName, type SaveTicks} from './savePicture';
+import {TapToType} from './TapToType';
 import {templateReportLine, type TemplateReport} from './template';
 import type {AddPageResult, DeleteResult, RenameResult, TemplateFile} from './templates-run';
 
@@ -85,6 +90,11 @@ const COLUMNS = 4;
 const TILE_GAP = 24;
 const NAME_LINE = 36;
 const PAGER_HEIGHT = 70;
+/** Held sideways, the rows of tiles that show at once: the tiles are made narrow enough, COLUMNS or more to a row. */
+const SIDEWAYS_ROWS = 2;
+/** Held sideways, the least height of the picture of New Template, at which it can be judged, and the space above and below it. */
+const PREVIEW_MIN_HEIGHT = 300;
+const PREVIEW_GAP = 10;
 /** The length and thickness of the lines of the + of "New". */
 const PLUS_SIZE = 44;
 const PLUS_LINE = 2;
@@ -214,27 +224,70 @@ type TilesProps = TemplatesPagesProps & {
   onRename: (path: string, name: string, done: () => void) => void;
 };
 
+/**
+ * The tiles of one screen: COLUMNS to a row, and as many whole rows as fit above "Previous" and "Next". In a window wider
+ * than high a row takes more, narrower tiles until SIDEWAYS_ROWS rows fit (TASK-0184).
+ */
+function tiles(width: number, height: number, sideways: boolean): {columns: number; tileWidth: number; tileHeight: number; rows: number} {
+  for (let columns = COLUMNS; ; columns++) {
+    const tileWidth = Math.max(60, Math.floor((width - 2 * MARGIN - (columns - 1) * TILE_GAP) / columns));
+    const tileHeight = Math.round((tileWidth * 4) / 3);
+    const rows = Math.floor((height - BAR_HEIGHT - 80 - PAGER_HEIGHT) / (tileHeight + NAME_LINE + TILE_GAP));
+    if (!sideways || rows >= SIDEWAYS_ROWS || tileWidth === 60) {
+      return {columns, tileWidth, tileHeight, rows: Math.max(1, rows)};
+    }
+  }
+}
+
 function Tiles(p: TilesProps): React.JSX.Element {
   const {width, height} = useWindowDimensions();
   /** The ticked files; null while the bar is white and a tap uses a tile. */
   const [ticks, setTicks] = useState<string[] | null>(null);
-  const [at, setAt] = useState(0);
+  /** The place in the list of the first tile in sight: after a turn the page that holds it shows. */
+  const [first, setFirst] = useState(0);
   const [renaming, setRenaming] = useState<{path: string; text: string; line: string} | null>(null);
   const files = p.files ?? [];
-  const tileWidth = Math.max(60, Math.floor((width - 2 * MARGIN - (COLUMNS - 1) * TILE_GAP) / COLUMNS));
-  const tileHeight = Math.round((tileWidth * 4) / 3);
-  const rows = Math.max(1, Math.floor((height - BAR_HEIGHT - 80 - PAGER_HEIGHT) / (tileHeight + NAME_LINE + TILE_GAP)));
-  const perPage = rows * COLUMNS;
+  const sideways = isSideways({width, height});
+  const {columns, tileWidth, tileHeight, rows} = tiles(width, height, sideways);
+  const perPage = rows * columns;
   // "New" is the first tile of the first screen.
   const all: (TemplateFile | null)[] = [null, ...files];
   const pages = Math.max(1, Math.ceil(all.length / perPage));
-  const page = Math.min(at, pages - 1);
+  const page = Math.min(Math.floor(first / perPage), pages - 1);
   const shown = all.slice(page * perPage, (page + 1) * perPage);
   const working = p.busy !== '';
   const end = () => setTicks(null);
   const toggle = (path: string) => setTicks(t => (t ?? []).includes(path) ? (t ?? []).filter(x => x !== path) : [...(t ?? []), path]);
   const ticked = ticks ?? [];
   const band = p.busy || p.message || (ticks !== null ? tickedTemplatesMessage(ticked.length) : files.length > 0 ? TEMPLATES_HINT_MESSAGE : NO_TEMPLATES_MESSAGE);
+  const renameBox = ({text, line, path}: {path: string; text: string; line: string}) => (
+    <View style={[styles.box, sideways && styles.boxSideways]}>
+      <Text style={styles.boxTitle}>{RENAME_TITLE}</Text>
+      <TapToType
+        accessibilityLabel={RENAME_TITLE}
+        style={styles.input}
+        value={text}
+        openAtStart
+        autoCorrect={false}
+        onChangeText={next => {
+          const typed = typedName(next);
+          setRenaming({path, text: typed.name, line: typed.removed ? NAME_CHARACTER_LEFT_OUT : RENAME_LINE});
+        }}
+      />
+      <Text style={styles.boxLine}>{line}</Text>
+      <View style={styles.boxButtons}>
+        <PageButton label={CANCEL_WORD} on onPress={() => setRenaming(null)} />
+        <PageButton
+          label={OK_WORD}
+          on={text.trim() !== ''}
+          onPress={() => {
+            setRenaming(null);
+            p.onRename(path, text, end);
+          }}
+        />
+      </View>
+    </View>
+  );
 
   return (
     <View testID="templates-page" style={styles.page}>
@@ -299,42 +352,26 @@ function Tiles(p: TilesProps): React.JSX.Element {
       </View>
       {pages > 1 ? (
         <View style={styles.pager}>
-          <PageButton label={PREVIOUS_WORD} on={page > 0 && !working} onPress={() => setAt(page - 1)} />
+          <PageButton label={PREVIOUS_WORD} on={page > 0 && !working} onPress={() => setFirst((page - 1) * perPage)} />
           <Text style={styles.pageNumber}>
             {page + 1} of {pages}
           </Text>
-          <PageButton label={NEXT_WORD} on={page < pages - 1 && !working} onPress={() => setAt(page + 1)} />
+          <PageButton label={NEXT_WORD} on={page < pages - 1 && !working} onPress={() => setFirst((page + 1) * perPage)} />
         </View>
       ) : null}
       {renaming ? (
         <View testID="rename-box" style={styles.cover}>
-          <View style={styles.box}>
-            <Text style={styles.boxTitle}>{RENAME_TITLE}</Text>
-            <TextInput
-              accessibilityLabel={RENAME_TITLE}
-              style={styles.input}
-              value={renaming.text}
-              autoFocus
-              autoCorrect={false}
-              onChangeText={text => {
-                const typed = typedName(text);
-                setRenaming({path: renaming.path, text: typed.name, line: typed.removed ? NAME_CHARACTER_LEFT_OUT : RENAME_LINE});
-              }}
-            />
-            <Text style={styles.boxLine}>{renaming.line}</Text>
-            <View style={styles.boxButtons}>
-              <PageButton label={CANCEL_WORD} on onPress={() => setRenaming(null)} />
-              <PageButton
-                label={OK_WORD}
-                on={renaming.text.trim() !== ''}
-                onPress={() => {
-                  const {path, text} = renaming;
-                  setRenaming(null);
-                  p.onRename(path, text, end);
-                }}
-              />
+          {sideways ? (
+            // The keyboard covers much of a low window, so the box stands high, in a list that can be scrolled.
+            <View style={styles.coverList}>
+              <ListWindow>
+                {renameBox(renaming)}
+                <KeyboardRoom />
+              </ListWindow>
             </View>
-          </View>
+          ) : (
+            renameBox(renaming)
+          )}
         </View>
       ) : null}
     </View>
@@ -360,6 +397,10 @@ function PageButton({label, on, onPress}: {label: string; on: boolean; onPress: 
 type NewProps = TemplatesPagesProps & {files: TemplateFile[]; onCancel: () => void; onSaved: (line: string) => void};
 
 function NewTemplate(p: NewProps): React.JSX.Element {
+  const win = useWindowDimensions();
+  const sideways = isSideways(win);
+  /** How high the name, the ticks and the line over the picture are, as measured; used sideways only. */
+  const [above, setAbove] = useState<number | null>(null);
   const [name, setName] = useState(() => newTemplateName(p.files.map(f => f.name)));
   const [nameLine, setNameLine] = useState('');
   const [ticks, setTicks] = useState<SaveTicks>(() => startSaveTicks(p.startsAgain));
@@ -447,6 +488,38 @@ function NewTemplate(p: NewProps): React.JSX.Element {
     })),
   ];
 
+  const nameRow = (
+    <View style={styles.row}>
+      <Text style={styles.rowName}>{NAME_ROW}</Text>
+      <TapToType
+        accessibilityLabel={NAME_ROW}
+        style={[styles.input, styles.nameInput]}
+        value={name}
+        editable={!working}
+        autoCorrect={false}
+        autoCapitalize="none"
+        onChangeText={text => {
+          const typed = typedName(text);
+          setName(typed.name);
+          setNameLine(typed.removed ? NAME_CHARACTER_LEFT_OUT : '');
+        }}
+      />
+    </View>
+  );
+  const tickList = tickRows.map(r => (
+    <Pressable key={r.label} accessibilityLabel={r.label} accessibilityState={{checked: r.ticked, disabled: working}} disabled={working} style={styles.row} onPress={() => change(r.toggle())}>
+      <View style={styles.rowText}>
+        <Text style={styles.rowName}>{r.label}</Text>
+        {r.description ? <Text style={styles.rowDescription}>{r.description}</Text> : null}
+      </View>
+      <TickBox ticked={r.ticked} />
+    </Pressable>
+  ));
+  const pictureLine = <Text style={styles.pictureLine}>{PICTURE_LINE}</Text>;
+  const shownPicture = picture ? <Image testID="template-preview" source={{uri: picture}} style={styles.previewImage} resizeMode="contain" resizeMethod="resize" /> : null;
+  // Sideways the picture takes what is left of the window under the rows, and never less than it can be judged at.
+  const previewHeight = Math.max(PREVIEW_MIN_HEIGHT, win.height - BAR_HEIGHT - bandHeight(1) - (above ?? 0) - 2 * PREVIEW_GAP - MORE_BELOW_HEIGHT);
+
   return (
     <View testID="new-template-page" style={styles.page}>
       <TitleBar
@@ -455,36 +528,27 @@ function NewTemplate(p: NewProps): React.JSX.Element {
         action={{label: SAVE_WORD, on: !working && name.trim() !== '' && !nothingTicked(ticks), onPress: save}}
       />
       <StatusBand text={busy || notes.join(' ')} lines={1} />
-      <View style={styles.row}>
-        <Text style={styles.rowName}>{NAME_ROW}</Text>
-        <TextInput
-          accessibilityLabel={NAME_ROW}
-          style={[styles.input, styles.nameInput]}
-          value={name}
-          editable={!working}
-          autoCorrect={false}
-          autoCapitalize="none"
-          returnKeyType="done"
-          onChangeText={text => {
-            const typed = typedName(text);
-            setName(typed.name);
-            setNameLine(typed.removed ? NAME_CHARACTER_LEFT_OUT : '');
-          }}
-        />
-      </View>
-      <ScrollView style={styles.ticks}>
-        {tickRows.map(r => (
-          <Pressable key={r.label} accessibilityLabel={r.label} accessibilityState={{checked: r.ticked, disabled: working}} disabled={working} style={styles.row} onPress={() => change(r.toggle())}>
-            <View style={styles.rowText}>
-              <Text style={styles.rowName}>{r.label}</Text>
-              {r.description ? <Text style={styles.rowDescription}>{r.description}</Text> : null}
-            </View>
-            <TickBox ticked={r.ticked} />
-          </Pressable>
-        ))}
-      </ScrollView>
-      <Text style={styles.pictureLine}>{PICTURE_LINE}</Text>
-      <View style={styles.preview}>{picture ? <Image testID="template-preview" source={{uri: picture}} style={styles.previewImage} resizeMode="contain" resizeMethod="resize" /> : null}</View>
+      {sideways ? (
+        // A low window holds no name, ticks and picture at once: they go in one list.
+        <ListWindow>
+          <View testID="new-template-above" onLayout={e => setAbove(e.nativeEvent.layout.height)}>
+            {nameRow}
+            {tickList}
+            {pictureLine}
+          </View>
+          <View testID="template-preview-box" style={[styles.previewSideways, {height: previewHeight}]}>
+            {shownPicture}
+          </View>
+          <KeyboardRoom />
+        </ListWindow>
+      ) : (
+        <>
+          {nameRow}
+          <ScrollView style={styles.ticks}>{tickList}</ScrollView>
+          {pictureLine}
+          <View style={styles.preview}>{shownPicture}</View>
+        </>
+      )}
     </View>
   );
 }
@@ -510,6 +574,8 @@ const styles = StyleSheet.create({
   buttonText: {fontSize: TEXT_SIZE, color: BLACK},
   cover: {position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', backgroundColor: 'rgba(0, 0, 0, 0.12)'},
   box: {marginTop: 200, width: '80%', padding: MARGIN, backgroundColor: WHITE, borderWidth: LINE, borderColor: BLACK},
+  boxSideways: {marginTop: 24, marginHorizontal: 3 * MARGIN, width: 'auto'},
+  coverList: {flex: 1, alignSelf: 'stretch'},
   boxTitle: {fontSize: TEXT_SIZE, fontWeight: '700', color: BLACK, marginBottom: 16},
   boxLine: {fontSize: SENTENCE_SIZE, color: BLACK, marginVertical: 12},
   boxButtons: {flexDirection: 'row', justifyContent: 'space-between'},
@@ -522,5 +588,6 @@ const styles = StyleSheet.create({
   ticks: {flexGrow: 0},
   pictureLine: {fontSize: SENTENCE_SIZE, color: BLACK, marginHorizontal: MARGIN, marginTop: 10},
   preview: {flex: 1, margin: MARGIN, alignItems: 'center', justifyContent: 'center'},
+  previewSideways: {marginHorizontal: MARGIN, marginVertical: PREVIEW_GAP, alignItems: 'center', justifyContent: 'center'},
   previewImage: {width: '100%', height: '100%'},
 });
